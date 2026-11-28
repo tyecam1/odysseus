@@ -36,6 +36,7 @@ allowed_paths:
   - tests/**
   - docs/**
   - automation/review/**
+  - .claude/skills/**
 denied_paths:
   - "**/.env"
   - "**/secrets/**"
@@ -78,16 +79,19 @@ default tool surface.
 re-provision wrappers or MCP configs on either host.
 
 **Steps:**
-0. Verify every file/symbol claim here against HEAD before coding (lane launcher module,
-   qualification config schema, trace/event writers).
+0. Verify the repo-resident claims against HEAD before coding (lane launcher module,
+   qualification config schema, trace/event writers). The host-level claims in
+   "Capability context" (wrapper flags, MCP config paths, nonce probes) were live-verified
+   on 2026-11-28 and are not re-checkable from HEAD — do not spend time re-deriving them.
 1. Lane launcher: pass `--mcp-config` only when the dispatch's resolved capability set
    includes browser (default off). Config path comes from governed config, not prose.
 2. Qualification: add a browser capability to the qualified-executor/attestation path;
    lanes still attest the effective model; browser capability is refused for unqualified
    executors.
 3. Boundary rules, deterministic in code: browser lanes record the resolved tool list per
-   dispatch in the trace/event; interaction-class actions (click/type/fill, uploads,
-   purchases, credential entry) are `protected_handoff`, never dispatched; a card is
+   dispatch in the trace/event; interaction-class actions (click/type/fill/keypress, form
+   submissions, file uploads, purchases, credential entry) are `protected_handoff`, never
+   dispatched (GET-style navigation, including query strings, stays allowed); a card is
    eligible only when it carries `requires_web: true` or `requires_mcp: true`.
 4. Tests (no network in unit tests): flag default-off; flag on passes the correct
    `--mcp-config`; eligibility gate rejects non-web-flagged cards; trace contains the
@@ -100,13 +104,17 @@ re-provision wrappers or MCP configs on either host.
 evidence recorded; qualification entry present in governed config; card moves to awaiting
 acceptance.
 
-**Stops:** no browser dispatch for cards that are not web-flagged; purchases, credential
-entry, form submissions and file uploads are protected handoff; GLM lanes must not receive
-PhD/Misumi content in browser briefs (Claude lane only); if the MCP server cannot launch
-headless on the lab, record the failure and stop — do not fall back to headed/interactive.
+**Stops:** no browser dispatch for cards that are not web-flagged; the interaction-class
+actions of step 3 (click/type/fill/keypress, form submissions, file uploads, purchases,
+credential entry) are protected handoff; GLM lanes must not receive PhD/Misumi content in
+browser briefs (Claude lane only); if the MCP server cannot launch headless on the lab,
+record the failure and stop — do not fall back to headed/interactive.
 
-**Owner debts:** none to start. Enabling browser capability on a new card class, or going
-beyond read-leaning navigation, is a policy change through the existing approval gates.
+**Authority for this first enablement:** the operator requested browser tools for GLM
+directly in the 2026-11-28 control-plane session, which is the recorded authority to
+implement this card; no additional owner gate is needed to implement it. Enabling browser
+capability on a new card class beyond web-flagged cards, or going beyond read-leaning
+navigation, remains a policy change through the existing approval gates.
 
 **Ordering:** independent of the approval backlog; lower priority than verification and
 acceptance work (the 2026-11-26 advisor ordering hint still applies).
