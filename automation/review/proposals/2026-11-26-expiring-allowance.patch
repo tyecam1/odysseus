@@ -1,0 +1,29 @@
+diff --git a/config/routing.yaml b/config/routing.yaml
+--- a/config/routing.yaml
++++ b/config/routing.yaml
+@@ -69,6 +69,25 @@
+   - same_provider_independent_pass
+   - deterministic_only
+
++# Proposal only. Requires authoritative provider windows and a governed consumer.
++expiring_allowance:
++  enabled: false
++  provider: glm
++  lane: glm-advisory
++  mode: read_only
++  usage_evidence: provider_authoritative
++  time_zone: GMT
++  weekly_reset_within_hours: 14
++  weekly_remaining_min_percent: 5
++  five_hour_used_max_percent: 75
++  max_concurrent_jobs: 1
++  fallback_review_reserve:
++    minimum_credits: 150
++    minimum_weekly_percent: 1.5
++  stop_before_reset_minutes: 20
++  output_root: automation/review/glm-harvest/
++  record_credits_before_and_after: true
++
+ exploration:
+   enabled: false  # no incumbent/candidate route history exists yet to explore against
+   high_consequence_exploration: false
