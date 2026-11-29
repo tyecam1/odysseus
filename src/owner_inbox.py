@@ -1075,9 +1075,10 @@ def _cycle_locked(owner, channel, state_path, clock, gather, author, parse, appl
             _retire(state, item)
             if state.get("echo") and state["echo"].get("item") == key:
                 state["echo"] = None
-        elif item["state"] in ("queued", "open") and candidates[key].get("fp") != item.get("fp"):
+        elif key in candidates and item["state"] in ("queued", "open", "answered") and candidates[key].get("fp") != item.get("fp"):
             # The card changed since this was seen (even if its scope digest did not): what the owner saw is no longer what
-            # would be approved. It goes back to the queue as a fresh item; any open confirmation for it is void.
+            # would be approved. An answer rejected as stale can already be marked answered when this revision is seen.
+            # Queue the fresh request and clear any open confirmation.
             _retire(state, item)
             item.update(label=None, state="queued", seen_at=now_ts, fp=candidates[key].get("fp"), sent_at=None, name=None, ask=None, detail=None, retry_at=None,
                         card_line=plain(candidates[key].get("card_line") or candidates[key].get("title") or "", 90))

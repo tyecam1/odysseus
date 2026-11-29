@@ -2007,6 +2007,20 @@ def test_a_changed_card_is_a_new_request_with_a_new_label(home):
     assert rig.applied == [] and rig.phone.sent[-1]["body"] == "I do not see O1 open here. Open here: O2."
 
 
+def test_a_reply_refused_as_stale_does_not_hide_the_new_revision(home):
+    rig = Rig(home)
+    rig.open_one()
+    assert labels(rig) == {"glovebox shortlist": "O1"}
+    rig.apply = lambda *_: ("That changed since I sent it.", "stale")
+    rig.phone.say("defer O1", T0 + 40 * 60)
+    rig.run(T0 + 41 * 60)
+    assert next(iter(rig.saved()["items"].values()))["state"] == "answered"
+    rig.candidates = [cand(fp="e" * 64)]
+    rig.run(T0 + 42 * 60)
+    rig.run(T0 + 44 * 60)
+    assert labels(rig) == {"glovebox shortlist": "O2"}
+
+
 @pytest.mark.parametrize("flag", ["gate", "unreadable"])
 def test_a_protected_request_keeps_one_restatement_even_when_named_by_label(home, flag):
     rig = Rig(home)

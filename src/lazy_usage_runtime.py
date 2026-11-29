@@ -379,6 +379,11 @@ def _contract(frontier, record):
     return metadata, body
 
 
+def card_revision(meta, body):
+    """Fingerprint the same card revision for dispatch and owner replies."""
+    return hashlib.sha256(json.dumps(meta, sort_keys=True, default=str).encode() + body.encode()).hexdigest()
+
+
 def _classify(record, meta):
     """Deterministic execution class from the owner card; never from model output."""
     task_type = str(meta.get("task_type") or "").lower()
@@ -796,7 +801,7 @@ def _assess(frontier, run, record):
     the coordinator's evidence both come from here, so they cannot disagree.
     """
     meta, body = _contract(frontier, record)
-    revision = hashlib.sha256(json.dumps(meta, sort_keys=True, default=str).encode() + body.encode()).hexdigest()
+    revision = card_revision(meta, body)
     kind = _classify(record, meta)
     write = _writes(kind, meta)
     verdict = {"ref": record["ref"], "kind": kind, "delivers": write, "ok": False,
@@ -1997,7 +2002,7 @@ def _plan_extract(body) -> dict:
     return out
 
 
-def decision_context(debt, frontier):
+def decision_context(debt, frontier, *, card=None):
     """The few structured card fields that let the owner decide: what the task is, its type, priority, risk, its
     write scope and how many paths are protected, plus a bounded extract of the card's own plan (goal, done-when and risk
     lines). A fixed allow-list: never a runtime error, model output or any other front-matter field. Empty when the card
@@ -2005,7 +2010,7 @@ def decision_context(debt, frontier):
     ref = debt.get("task_ref") if isinstance(debt, dict) else None
     if not isinstance(ref, str) or ":" not in ref:
         return {}
-    meta = _card_meta({"task_ref": ref, "repo_id": ref.split(":", 1)[0]}, frontier)
+    meta = card[0] if card is not None else _card_meta({"task_ref": ref, "repo_id": ref.split(":", 1)[0]}, frontier)
     if not meta:
         return {}
     kind = ", ".join(str(meta[k]) for k in ("task_type", "execution_mode") if meta.get(k))
@@ -2014,7 +2019,8 @@ def decision_context(debt, frontier):
     notes = meta.get("notes")
     denied = [p for p in (meta.get("denied_paths") or []) if isinstance(p, str)]
     try:
-        plan = _plan_extract(_contract(frontier, {"ref": ref})[1])
+        body = card[1] if card is not None else _contract(frontier, {"ref": ref})[1]
+        plan = _plan_extract(body)
     except Exception:
         plan = {}
     return {**plan, "title": meta.get("title") if isinstance(meta.get("title"), str) else "",
