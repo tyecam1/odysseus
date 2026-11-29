@@ -15,13 +15,14 @@ import os
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
+from functools import cache
 from pathlib import Path
 
 from sqlalchemy.exc import IntegrityError
 
 from core.database import EstateExecution, LazyUsageRun, ParkLease, utcnow_naive
 from scripts import agentic_portfolio as portfolio
-from src import estate_router, estate_write_lane, park_lease_ops
+from src import estate_router, estate_write_lane, lazy_usage_development as development, park_lease_ops
 from src.delegation_preflight import delegation_preflight
 from src import lazy_usage_coordinator as coordinator
 from src.estate_worker_client import WorkerTransportError, call_worker
@@ -892,6 +893,18 @@ def candidate_evidence(frontier, run):
     return out
 
 
+def _development_inputs(frontier):
+    @cache
+    def inventory():
+        return development.snapshot(frontier["roots"])
+
+    @cache
+    def pull_requests(repo):
+        return development.pr_inventory(estate_router._load_yaml("repositories"), repo)
+
+    return inventory, pull_requests
+
+
 def _choose(frontier, run, plan=None):
     # Re-read owner outcomes even for tasks that no longer need dispatch.
     # Absence alone never resolves debt; the done card must be read explicitly.
@@ -901,7 +914,9 @@ def _choose(frontier, run, plan=None):
             acceptance = _owner_task_status({"repo_id": rid, "task_ref": task_ref}, frontier)
             _reconcile_review_debts(run, task_ref, acceptance=acceptance)
             _resolve_met_debts(run, task_ref, frontier)
-    skipped = {}
+    skipped = frontier.get("_selection_skips", {})
+    generated = []
+    chosen = None
     for record in _ordered(frontier, plan):
         try:
             verdict = _assess(frontier, run, record)
@@ -909,17 +924,68 @@ def _choose(frontier, run, plan=None):
             skipped[record["ref"]] = "assessment_" + type(exc).__name__
             continue
         if verdict["ok"]:
-            _checkpoint(run, skipped=dict(list(skipped.items())[:40]))
-            return (record, verdict["meta"], verdict["task"], verdict["write"], verdict["host"],
-                    verdict["provider"], verdict["revision"], verdict["kind"], verdict["scope"])
+            if development.generated(verdict["meta"]):
+                generated.append((record, verdict))
+                continue
+            chosen = record, verdict
+            break
         skipped[record["ref"]] = verdict["blocker"]
         if verdict["blocker"] == "protected_handoff":
             entry = (run.checkpoint.get("ledger") or {}).get(record["ref"]) or {}
             if entry.get("revision") != verdict["revision"] or entry.get("outcome") != "protected_handoff":
                 # Recorded once as a human action; never dispatched to a model.
                 _ledger_put(run, record["ref"], verdict["revision"], "protected_handoff", "protected_handoff")
+    if chosen is None and generated:
+        read_inventory, pull_requests = frontier.get("_development_inputs") or _development_inputs(frontier)
+        inventory, warnings = read_inventory()
+        holds = {}
+        for record, verdict in generated:
+            repo = record["repo_id"]
+            if repo not in holds:
+                holds[repo] = development.admission(repo, inventory, warnings, pull_requests)
+            if holds[repo]:
+                skipped[record["ref"]] = holds[repo]
+                continue
+            chosen = record, verdict
+            break
     _checkpoint(run, skipped=dict(list(skipped.items())[:40]))
-    return None
+    if chosen is None:
+        return None
+    record, verdict = chosen
+    return (record, verdict["meta"], verdict["task"], verdict["write"], verdict["host"],
+            verdict["provider"], verdict["revision"], verdict["kind"], verdict["scope"])
+
+
+def _stage_development(frontier, run, skips, inputs):
+    read_inventory, pull_requests = inputs
+    inventory, warnings = read_inventory()
+    candidates, refused = development.plan(inventory, warnings, skips, run.checkpoint, pull_requests)
+    reports = []
+    output = frontier["roots"].get("odysseus")
+    if output is not None:
+        for repo in frontier["roots"]:
+            report = development.triage(repo, inventory, warnings.get(repo, ()))
+            if report["proposals"] or report["warnings"] or (output / development.OUTPUT / repo / "inbox.json").exists():
+                reports.append(report)
+    return candidates, refused, reports
+
+
+def preempt_development_at_checkpoint(run):
+    """An advisor checkpoint can withdraw suggestions. It cannot run the new owner task."""
+    if not run.checkpoint.get("development_proposals") or run.checkpoint.get("in_flight_execution_id"):
+        return
+    try:
+        frontier = refresh_frontier(run.repo_scope)
+    except (OSError, ValueError):
+        return
+    for record in _ordered(frontier):
+        try:
+            verdict = _assess(frontier, run, record)
+        except Exception:
+            continue
+        if verdict["ok"] and not development.generated(verdict["meta"]):
+            _checkpoint(run, development_proposals=[], development_refusals={})
+            break
 
 
 def _failure(run, cause, scope=None):
@@ -1745,7 +1811,13 @@ def advance(db, run_id):
         evidence = (candidate_evidence(frontier, run)
                     if (run.checkpoint.get("coordinator") or {}).get("enabled") else None)
         plan = coordinator.coordinator_step(db, run, frontier, digest, evidence)
-        chosen = _choose(frontier, run, plan)
+        skips = {}
+        development_inputs = _development_inputs(frontier)
+        selection = {**frontier, "_selection_skips": skips, "_development_inputs": development_inputs}
+        chosen = _choose(selection, run, plan)
+        candidates, refused, reports = ([], {}, [])
+        if chosen is None and frontier["roots"]:
+            candidates, refused, reports = _stage_development(frontier, run, skips, development_inputs)
         # Selection records skipped reasons, one-off handoff entries and reconciled
         # owed reviews on the checkpoint. Only that evidence is carried across a reload:
         # writing the whole pre-reload snapshot back would overwrite a concurrent
@@ -1757,7 +1829,23 @@ def advance(db, run_id):
         if run.state != "running":
             return _save(db, run, phase="idle", **evidence_cp)
         _checkpoint(run, **evidence_cp)
+        if candidates or refused or run.checkpoint.get("development_proposals") or run.checkpoint.get("development_refusals"):
+            _checkpoint(run, development_proposals=candidates, development_refusals=refused,
+                        development_history=development.remember(run.checkpoint, candidates, utcnow_naive()))
         if chosen is None:
+            triage = {}
+            for report in reports:
+                repo = report["repo"]
+                try:
+                    development.write_triage(frontier["roots"]["odysseus"], report)
+                except (OSError, ValueError) as exc:
+                    log.warning("inbox triage report unavailable for %s (%s)", repo, type(exc).__name__)
+                    triage[repo] = {"state": "write_unavailable"}
+                else:
+                    triage[repo] = {"state": "written", "counts": report["counts"],
+                                    "path": (development.OUTPUT / repo / "inbox.json").as_posix()}
+            if triage:
+                _checkpoint(run, inbox_triage=triage)
             if not frontier["records"] and not frontier["unavailable"] and not frontier["warnings"] and not run.checkpoint.get("owed_reviews"):
                 return _finish(db, run, "completed", "authorised_work_exhausted")
             _charge(run, no_delivery_turns=1)

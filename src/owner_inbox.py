@@ -944,6 +944,8 @@ def interpret(text: str, state: dict, now_ts: float, parse: Callable, msg_time: 
 # ---------------------------------------------------------------- one cycle
 
 def _digest_text(facts: dict, items: list) -> tuple:
+    from src import lazy_usage_development as development
+
     needs = [i["name"] for i in items if i.get("state") == "open" and i.get("name")][:3]
     waiting = sum(1 for i in items if i.get("state") == "queued")
     lines = []
@@ -958,6 +960,9 @@ def _digest_text(facts: dict, items: list) -> tuple:
         lines.append(f"{facts['acceptances']} finished work item(s) await acceptance at the laptop.")
     if facts.get("run"):
         lines.append(plain(facts["run"], 120))
+    remaining = MAX_DIGEST_BODY - len("\n".join(lines)) - bool(lines)
+    if len(lines) < MAX_DIGEST_LINES and (weekly := development.weekly_line(facts.get("weekly_development", []), remaining)):
+        lines.append(weekly)
     if not lines:
         lines = ["All quiet. Nothing needs you."]
     return "Daily digest", "\n".join(lines[:MAX_DIGEST_LINES])[:MAX_DIGEST_BODY]
