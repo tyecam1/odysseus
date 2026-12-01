@@ -52,9 +52,9 @@ result_path: docs/runtime-work-packages/2026-12-01-pipeline-c2-fix-round-convert
 **Steps:**
 0. Verify review-stage hook point and the advisor/proposal types against HEAD.
 1. Hook: every CHANGES_REQUIRED on an odysseus/misumi delivery invokes the Opus residual-judge; merge-if-redundant (citing both verdicts), else emit a fix-round card carrying Sol's residual list verbatim.
-2. Bound: max 2 fix rounds per PR; round-3 failure escalates to OWNER_TAP via the phone inbox.
+2. Bound: max 2 fix rounds per PR; a required third round does not run — it escalates to OWNER_TAP via the phone inbox.
 3. Re-dispatch: the 3 parked odysseus fix-rounds (PRs #349/#350/#351 evidence) each get their owed follow-up card/dispatch.
-4. Ambiguity rule: unreadable or split verdicts -> fix round, never merge.
+4. Ambiguity rule (aligned with the governing boundary): unreadable or split verdicts -> PARK + ledger debt — never merge, and never a blind fix round (a fix card requires a usable residual list).
 5. Tests: converter idempotence, round counting, judge-citation presence in the ledger event.
 
 **Done-when:** lab suite green; the 3 parked fix-rounds have dispatched follow-ups; every judge decision logged with both citations.

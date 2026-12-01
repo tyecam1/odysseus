@@ -52,9 +52,9 @@ result_path: docs/runtime-work-packages/2026-12-01-pipeline-c1-merge-evaluator.m
 **Steps:**
 0. Verify run-loop stage list, ledger schema + freshness rules, publisher entry point, and policy config locations against HEAD before coding.
 1. Merge-policy table per repo: `autonomous | owner-tap | forbidden`; evaluator refuses unlisted repos; obsidian-PhD and misumi owner-docs resolve to owner-tap; unknown repo -> PARK.
-2. Evaluator inputs: card evidence (suite run bound to the PR-head SHA), review verdict, protected-gate scan (credential/financial/destructive/people-consent).
-3. Merge executor + record: merge via the laptop Git Data API publisher; PR comment cites suite run id, review verdict id, judge id; ledger event appended atomically; dry-run mode proves no-op on owner-tap repos.
-4. Deterministic tests: synthetic green+APPROVE odysseus card -> MERGE; green+CHANGES_REQUIRED -> FIX; gate hit or SHA drift/stale suite -> PARK with debt; policy-table refusal paths.
+2. Evaluator inputs: card evidence (suite run bound to the PR-head SHA), review verdict, protected-gate scan (credential/financial/destructive/people-consent), and a per-PR owner-launch/label check (owner-launch items refuse MERGE regardless of repo policy). Docs-only rows merge only within the verdict chain under a size/scope guard (threshold in policy config).
+3. Merge executor + record: merge via the laptop Git Data API publisher; PR comment cites suite run id, review verdict id, judge id; ledger event appended atomically. C1 ships in dry-run mode; live MERGE enables only after C4's live proof passes (staged opt-in: owner directive 2026-12-01, control-plane session).
+4. Deterministic tests: synthetic green+APPROVE odysseus card -> MERGE; green+CHANGES_REQUIRED -> FIX; gate hit or SHA drift/stale suite -> PARK with debt; owner-launch refusal; docs-only guard thresholds; policy-table refusal paths.
 
 **Done-when:** lab suite green on the delivery commit; step-4 tests pass; one live dry-run recorded; card moves to awaiting acceptance.
 

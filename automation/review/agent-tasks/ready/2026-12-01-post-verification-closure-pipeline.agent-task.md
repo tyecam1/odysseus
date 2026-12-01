@@ -67,7 +67,8 @@ orchestrator — four new functions called from the run loop, ledger, and adviso
 **Decision table.** green+APPROVE (odysseus/misumi) → MERGE now, comment+ledger cite
 verdicts. green+CHANGES_REQUIRED → Opus residual-judge (2026-11-25 rule) → merge-if-
 redundant, else fix-round card (≤2). fix-round delivered → dispatch owed round; green+
-approve → merge path. docs-capture → sweep classifies; small docs-only merges freely +
+approve → merge path. docs-capture → sweep classifies; small docs-only merges within
+the verdict chain under a size/scope guard (implemented in C1) +
 ledger backfill. superseded-or-alive unknown → sweep decides (landed content → close
 superseded with ledger note; else owner item). owner-launch → never auto-touch; surface
 on the owner queue/ntfy. card-in-unmerged-PR (PhD) → backfill cards into queue; the
