@@ -56,7 +56,9 @@ open PR into: fix-now (with a concrete fix plan), merge-ready (with evidence), s
 items for the fix-now set.
 
 **Steps:**
-0. Verify the open-PR list against the live API at execution time (numbers change).
+0. Re-verify the whole plan against live repo state at execution time: the open-PR list
+   via the API (numbers change) and the volatile seed claims (check states, review
+   verdicts, ledger lineage) against the live PRs and run ledger.
 1. For each open odysseus PR, gather: head branch, diff vs dev, CI/check state, review
    trail, and any card/ledger lineage.
 2. Classify with evidence per PR. Known seeds to verify, not assume: #349/#351 carry
@@ -67,9 +69,10 @@ items for the fix-now set.
    pipeline; #242/#251/#252/#280/#281 are docs captures awaiting merge; #265/#266 wait on
    an owner launch decision; #284 needs a superseded-or-alive check.
 3. Write `result_path`: one table, one paragraph per PR, explicit recommendation.
-4. Open follow-up cards (ready/) for each fix-now PR: one small card per fix with the
-   Sol/Opus verdict quoted and the failing-first test named. Cards only for PRs whose
-   fix is agent-dispatchable within governed lanes.
+4. Open follow-up cards under `automation/review/agent-tasks/ready/` (covered by
+   allowed_paths) for each fix-now PR: one small card per fix with the Sol/Opus verdict
+   quoted and the failing-first test named. Cards only for PRs whose fix is
+   agent-dispatchable within governed lanes.
 5. Docs-only delivery; no code changes in this card.
 
 **Done-when:** every open PR classified with evidence; follow-up cards exist for the
