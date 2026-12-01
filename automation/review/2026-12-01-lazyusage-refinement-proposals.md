@@ -1,10 +1,12 @@
 # lazyUsage refinement proposals — consolidation of advisor learnings and controller findings (2026-12-01)
 
-Source: advisor learnings store (15 entries; runs c989e02b, 03609101, 5d540fd6 — Opus verdicts
-`narrow` twice after the 2026-11-29 lane repair) plus controller observations across the same
-runs. Consolidated into one decision surface at the owner's discretion; nothing here dispatches
-work — each item becomes a card/policy change only on owner approval via the normal PR path.
-Items marked **[advisor, corroborated]** were proposed independently by two different runs.
+Source: advisor learnings store (15 entries — 8 adopted ordering/lane hints, 7 proposed
+owner/PR-path items; runs c989e02b, 03609101, 5d540fd6 — Opus verdicts `narrow` twice after
+the 2026-11-29 lane repair) plus controller observations across the same runs. Consolidated
+into one decision surface at the owner's discretion; nothing here dispatches work — each item
+becomes a card/policy change only on owner approval via the normal PR path. Seven proposals:
+four advisor-proposed (A, B, F, G) and three controller findings (C, D, E). Items marked
+**[advisor, corroborated]** were proposed independently by two different runs.
 
 ## A. Policy: recon-admission pause while approvals are owed **[advisor, corroborated]**
 
@@ -22,6 +24,8 @@ Run 5d540fd6's coordinator skipped a dispatch with `plan_validation_failed` and 
 card's plan lived in an unmerged PR (#708) — diagnosed only by hand. Log the validation error
 text with the skip reason so coordinators and supervisors see why.
 Effect: turns an opaque skip into an actionable signal (here: "plan not on the merged branch").
+Sketch: the skip-recording site in the run loop already holds the validation exception text —
+include it in the skip reason string and the ledger row.
 
 ## C. Code: expired-retry provider re-probe on parked ticks **[controller]**
 
@@ -30,6 +34,9 @@ A 15-minute codex transport cooldown parked the whole codex-executor queue at 13
 runs only on an advance). A manual resume forced it. The designed `provider-health override`
 route works but needs the operator.
 Effect: parks self-lift on time; no operator babysitting.
+Sketch: in the lifecycle-tick health prefetch (src/lazy_usage_runtime.py provider gate
+section), when `retry_after < now` and `state != ok`, re-probe before consulting the cache
+(codex: the non-billable app-server rate-limit read).
 
 ## D. Code: parked-recheck turns must not burn the no-delivery budget **[controller]**
 
@@ -39,6 +46,9 @@ healthy. Parked-recheck ticks should not count toward the no-delivery cap (they 
 observation, not failed work).
 Effect: runs survive provider parks of any length; the cap keeps its meaning (failed work, not
 waiting).
+Sketch: the idle/frontier branch's `_charge(run, no_delivery_turns=1)` call (visible in
+src/lazy_usage_runtime.py:1849 region) — skip the charge when the pause reason is
+frontier/provider parking; test with a synthetic parked tick sequence.
 
 ## E. Code: queue visibility should not depend on deploys **[controller]**
 
@@ -52,9 +62,13 @@ mode (stale clone → wasted tranches).
 
 ## F. Policy: verification-first spending **[advisor]**
 
-While verification debts are 13 and unverified outcomes 16, spend paid calls verifying existing
-implementations before opening new fronts. (Consistent with the adopted ordering hints already
- steering the coordinator this way.)
+While verification debts are high (the 5d540fd6 advisor read owed_by_gate.verification at 13;
+the ledger snapshot at writing time shows 16 unverified outcomes), spend paid calls verifying
+existing implementations before opening new fronts. (Consistent with the adopted ordering
+hints already steering the coordinator this way.)
+Sketch: admission preference in the coordinator candidate ordering (`_candidates` /
+build_prompt) — rank verification-eligible cards above reconnaissance when owed verification
+debts exceed a configured threshold.
 
 ## G. Prompt: re-check Zotero availability and execution-host resolution **[advisor]**
 
