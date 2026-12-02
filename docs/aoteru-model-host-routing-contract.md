@@ -34,7 +34,7 @@ The conversational model owns intent and communication. Odysseus owns routing. W
 5. Local-first is not local-at-any-cost: paid escalation is required when the local route does not meet the quality or verification requirement.
 6. Routing uses stable capability aliases and live measurements, not permanent vendor/model rankings in business logic.
 7. Home and lab are first-class worker targets. Current unavailability must not be hard-coded into architecture.
-8. Today, lab is the only verified/available worker. Home remains registered but ineligible until live evidence sets verified, healthy and reachable true.
+8. Check lab and home eligibility at dispatch. A verified host or a qualified alias is insufficient without a healthy, reachable worker and a qualified executor for the task.
 9. The laptop/interface is the human control surface, not a normal execution worker.
 10. Repo mutation requires the existing Odysseus parking/lease authority. Routing never widens write authority.
 11. Workers receive bounded task/evidence pointers, not whole conversational transcripts or duplicated repository context.
@@ -66,15 +66,15 @@ hosts:
     worker:
       enabled: true
       transport: local
-      qualified_executors: [deterministic, local, codex, codex-write]
+      qualified_executors: [deterministic, local, codex, codex-write, glm, claude]
 
   home:
     role: worker
     identity_verified: true
     worker:
-      enabled: false
+      enabled: true
       transport: ssh
-      qualified_executors: []
+      qualified_executors: [deterministic, local]
 
 # config/models.yaml
 capabilities:
@@ -144,50 +144,51 @@ Use only as a seed policy; P7/live benchmark evidence overrides it.
 6 Opus class
 ```
 
-Luna and Haiku largely occupy cheap scout/verification roles. Prefer the provider already native to the active workflow unless cross-provider independence is required.
+Use lower-cost eligible lanes for scouting and deterministic verification whenever adequate. Use the independent review policy below for a model verdict.
 
-Terra-class inference is normally the routine implementation worker. Sonnet-class inference is normally the Aoteru conversational foreman and can perform orchestration/reasoning when justified.
+Use the qualified, lease-gated write route for routine subscription implementation. Codex currently supplies that route, subject to the subscription currency policy. Sonnet is the Aoteru conversational foreman and can perform qualified advisory coordination.
 
-Sol-class inference is the normal expensive escalation for difficult engineering, debugging, scientific reasoning and deep review. Opus-class inference is reserved for frontier ambiguity, long-horizon architecture/synthesis, high-consequence arbitration or independent review where its measured advantage justifies the quota cost.
+Sol and Opus are candidates for evidence-triggered escalation in their qualified roles. Use the author-family rule below for independent review.
 
-## Standing review-model budget preference (operator, 2026-11-10)
+## Independent review selection (operator, 2026-11-26)
 
 Applies to independent code/PR reviews, review passes, ultrareview component
 checks, and repeated review/test feedback across `tyecam1/odysseus`,
-`tyecam1/misumi`, and `tyecam1/obsidian-PhD`. It changes **review model
-selection only**, not implementer selection, verification floors, independent
-review requirements, merge permission, or canonical PhD evidence authority.
+`tyecam1/misumi`, and `tyecam1/obsidian-PhD`. This is the owner's later
+review-selection rule for the named work. A task-specific review or protected
+signoff requirement takes precedence. Implementer selection, verification
+floors, merge permission and canonical PhD evidence authority keep their
+existing governance.
 
-- Approved review pool: **Claude Haiku 5.5**, **Codex Terra 6.1**, and
-  **GLM-Flash** (provider-qualified/current available Flash variant). Choose
-  the *cheapest adequate qualified* route by task complexity, live provider
-  health, quota and measured reliability, not a fixed per-repository model.
-  Haiku/GLM-Flash should take bounded routine and parallel independent review;
-  Terra can take more demanding integration/logic review when qualified.
+- Route Codex-written work to Claude Opus. Route GLM- or Claude-written
+  work to Codex Sol. Resolve the author's actual family from execution
+  evidence and use a reviewer independent of the work.
+- Use qualified standard GLM for explicitly labelled corroboration and
+  the designated independent reviewer for the verdict. GLM-written work
+  requires a non-GLM verdict. Reserve GLM-Flash for qualified mechanical
+  work outside the review pool.
 - Run deterministic diff, tests, lint, type/schema and source checks before
   model inference. Narrow review to changed files and new evidence since the
   last accepted review. Reuse still-valid prior findings; do not repeatedly
   review an unchanged HEAD merely because a review slot exists.
-- **No automatic Sol, Opus, Fable or comparable premium-model review.** A
-  necessary premium reviewer is an explicit *per-review* operator exception
-  with reason, context bound, estimated quota impact and retained verification
-  requirements. If none of the approved models is eligible, fail closed for
-  that model review, record the review debt and continue separate eligible work.
-  Never substitute a premium model silently.
-- Respect qualification, account-specific model availability, subscription
-  currency and cross-provider independence. The operator-authorised review
-  role exception to the premium-only subscription rule is specified in
-  `docs/subscription-model-currency-policy.md`. Resolve exact model/version
-  at dispatch with evidence; no fake qualification, stale pin or downgrade.
+- If the designated review route is unavailable or unqualified, fail closed,
+  record the exact review debt and continue independent eligible work. An
+  alternate reviewer requires existing task-specific authority or a bounded
+  operator decision with a reason, scope, quota impact and retained gates.
+- Resolve the newest eligible model for the approved role at dispatch using
+  authenticated provider evidence. Require host and route qualification,
+  live provider admission and per-call effective model attestation.
+  See `docs/subscription-model-currency-policy.md`.
 - Record reviewer identity, examined commit/HEAD, changed scope, result,
   actionable findings, costs or quota observed, and reasons for any exception.
   No reduction in safety/ethics/research/merge gates or independent verification.
 
-**Implementation status:** standing review-selection policy recorded in Git;
-not evidence of runtime enforcement. Current `src/estate_router.py` / paid
-provider dispatch does not yet expose a fully qualified, budget-aware selector
-for all three requested review models. Changes to routing code, provider adapters
-and tests must be verified and deployed before claiming an automatic default.
+**Implementation status.** The provider registry configures Codex, standard GLM,
+GLM-Flash and Claude. Each dispatch still depends on role, host qualification
+and live availability. A null estate `max_paid_calls` means that setting
+supplies no default request cap. Task budgets, run bounds and provider
+admission still apply. Automatic reviewer selection requires a governed
+implementation, replay and deployment.
 
 ## Model aliases
 
