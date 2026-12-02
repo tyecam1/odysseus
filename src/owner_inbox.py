@@ -459,6 +459,7 @@ def _read_state(path: Path) -> dict:
     if isinstance(data.get("log"), list):
         state["log"] = [{"id": e["id"], "topic": e["topic"] if isinstance(e.get("topic"), str) else "", "t": float(e["t"]), "text": e["text"][:200],
                          "out": e["out"][:40], "reviewed": bool(e.get("reviewed")),
+                         "format_ack": e.get("format_ack") is True,
                          "ack": e["ack"] if isinstance(e.get("ack"), str) and _MSG_ID.match(e["ack"]) else None,
                          "tries": e["tries"] if isinstance(e.get("tries"), int) and not isinstance(e.get("tries"), bool) and 0 <= e["tries"] < 100 else 0}
                         for e in data["log"][-MAX_LOG:]
@@ -777,10 +778,24 @@ _ASK_QUESTION = re.compile(rf"^\s*{_LBL}\s*\?+[\s.!]*$", re.I | re.A)
 _NUM_VERB = re.compile(rf"^\s*(?:please\s+)?{_VERBS}\s*(?:to\s+|for\s+|on\s+)?#?[0-9]{{1,3}}{_TAIL}", re.I | re.A)
 _NUM_FIRST = re.compile(rf"^\s*#?[0-9]{{1,3}}\s*[:,\\-]?\s*{_VERBS}{_TAIL}", re.I | re.A)
 _ASK_WORDS = re.compile(rf"^\s*{_V_ASK}\s+{_LBL}\s*\??[\s.!]*$", re.I | re.A)
+_TITLE_REPLY = re.compile(rf"^\s*(?:please\s+)?{_VERBS}\s+{_LBL}\s*:\s*(?P<title>.*)$", re.I | re.A)
+_REFERENCE_REPLY = re.compile(rf"^@\d{{1,8}}:\d{{1,8}}\s+{_LBL}\??[.!]*$", re.I | re.A)
+_RANGE = r"#?(?P<start>[a-z][0-9]{1,5})\s*[-–]\s*#?(?P<end>[a-z][0-9]{1,5})"
+_VERB_RANGE = re.compile(rf"^\s*(?:please\s+)?{_VERBS}\s+(?:to\s+|for\s+|on\s+)?{_RANGE}{_TAIL}", re.I | re.A)
+_BARE_RANGE = re.compile(rf"^{_RANGE}$", re.I | re.A)
+
+
+def reply_formats() -> str:
+    return ("Use 'approve O1', 'no O1', or 'later O1'. For details use 'O1?' or '@0049:3 O1'. "
+            "You can copy 'approve O1: title' or name a batch like 'approve O1-O3' or 'approve P1,P3'.")
+
+
+def structured_reply(text: str) -> bool:
+    return bool(_TITLE_REPLY.match(text) or _REFERENCE_REPLY.match(text) or _VERB_RANGE.match(text))
 
 
 def _labels_of(open_items: list) -> str:
-    return ", ".join(sorted((i.get("label") or i["name"]) for i in open_items))
+    return ", ".join(sorted(i.get("label") or i["name"] for i in open_items))
 
 
 def _by_label(open_items: list, token: str) -> list:
@@ -793,44 +808,67 @@ def _decision(verb: str, item: dict) -> dict:
     return {"say": None, "do": ({"op": op, "item": item["id"], "confirmed": True} if op == "approve" else {"op": op, "item": item["id"]})}
 
 
+def _verb(match: re.Match) -> str:
+    return "approve" if match.group("a") else "no" if match.group("n") else "later"
+
+
+def _title_matches(match: re.Match, item: dict) -> bool:
+    title = match.group("title").strip().casefold()
+    return bool(title) and any(title == str(item.get(key) or "").strip().casefold() for key in ("name", "card_line"))
+
+
 def _direct(text: str, open_items: list, msg_time: Optional[float] = None) -> Optional[dict]:
     """A reply that names its request by LABEL (letter and number) is read by CODE, never by a model. A decision applies at once,
     because the owner named the exact request, except an approval of a protected request (an unmarked one counts as
     protected), which makes the usual one-step restatement. A bare number, or a yes/no/later without a label, never applies here."""
-    m = _VERB_FIRST.match(text) or _LABEL_FIRST.match(text)
+    titled = _TITLE_REPLY.match(text)
+    m = titled or _VERB_FIRST.match(text) or _LABEL_FIRST.match(text)
     if m:
-        verb = "approve" if m.group("a") else "no" if m.group("n") else "later"
+        verb = _verb(m)
         found = _by_label(open_items, m.group("label"))
         if len(found) == 1:
             item = found[0]
+            if titled and not _title_matches(titled, item):
+                return {"say": f"I read {item['label']} but the title did not match. {reply_formats()}", "do": None}
             if msg_time is not None and item.get("sent_at") is not None and msg_time < int(item["sent_at"]):
                 return {"say": f"{item.get('label')} was sent again after your message, so I did not act on it. Read the latest and answer again.", "do": None}
             if verb == "approve" and (item.get("protected") is not False or item.get("kind") == "delegation"):
                 return {"confirm": item}                          # money, logins, other people, deletions, security: one restatement, always
             return _decision(verb, item)
-        return {"say": (f"I do not see {m.group('label').upper()} open here. Open here: {_labels_of(open_items)}." if not found
-                        else f"More than one request matches {m.group('label')}. Use the full label, for example {found[0]['label']}."), "do": None}
-    m = _ASK_QUESTION.match(text) or _ASK_WORDS.match(text)
+        if not found:
+            guidance = reply_formats() if titled else f"Open here: {_labels_of(open_items)}."
+            return {"say": f"I do not see {m.group('label').upper()} open here. {guidance}", "do": None}
+        return {"say": f"More than one request matches {m.group('label')}. Use the full label, for example {found[0]['label']}.", "do": None}
+    # A copied message reference with just a label asks for details. It carries no decision verb.
+    m = _ASK_QUESTION.match(text) or _ASK_WORDS.match(text) or _REFERENCE_REPLY.match(text)
     if m:
         found = _by_label(open_items, m.group("label"))
         if len(found) == 1:
             return {"say": plain(found[0].get("detail") or found[0].get("ask") or "No more detail.", 300), "do": None, "item": found[0]["id"]}
-        return {"say": f"I do not see {m.group('label').upper()} open here. Open here: {_labels_of(open_items)}.", "do": None}
+        guidance = reply_formats() if _REFERENCE_REPLY.match(text) else f"Open here: {_labels_of(open_items)}."
+        return {"say": f"I do not see {m.group('label').upper()} open here. {guidance}", "do": None}
     if _NUM_VERB.match(text) or _NUM_FIRST.match(text):
-        return {"say": "Use the full label, for example 'approve O2': a number alone can mean different requests on different topics.", "do": None}
+        return {"say": f"Use the full label. {reply_formats()}", "do": None}
     return None                       # a bare yes/no/later without a label keeps the confirmed flow: it may be answering something else
 
 
 _SPLIT = re.compile(r"\s*(?:[.;\n]+|\s&\s|,\s*|\band\b|\bthen\b)\s*", re.I)
 _BARE_LABEL = re.compile(rf"^\s*{_LBL}\s*$", re.I | re.A)
 MAX_MULTI = 8
-_ZERO_LABEL = re.compile(r"(?:(?<=^)|(?<=[\s,;&(]))(#?)0([0-9]{1,2})(?=$|[\s,;.!?)])")      # a standalone token only: never inside a date, time or range
+_ZERO_LABEL = re.compile(r"(?:(?<=^)|(?<=[\s,;&(]))(#?)0([0-9]{1,2})(?=$|[\s,;.!?)])")
 
 
 def zero_as_o(text: str) -> str:
     """On a phone keyboard the digit 0 and the letter O look alike: a number with a LEADING zero ("01", "#02") is never a real bare
     number, so it is read as the Odysseus label (O1, #O2)."""
-    return _ZERO_LABEL.sub(lambda m: f"{m.group(1)}O{m.group(2)}", text)
+    def replace(match: re.Match) -> str:
+        return f"{match.group(1)}O{match.group(2)}"
+
+    head, colon, title = text.partition(":")
+    normalized = _ZERO_LABEL.sub(replace, head)
+    if not colon or _VERB_FIRST.match(normalized):
+        return normalized + colon + title       # a copied title is checked exactly, including any numbers it contains
+    return _ZERO_LABEL.sub(replace, text)
 
 
 
@@ -839,22 +877,37 @@ def _multi(text: str, open_items: list, msg_time: Optional[float] = None) -> Opt
     only when EVERY part is a labelled decision that would apply at once on its own; otherwise nothing is applied and the owner is
     told why (all or nothing). Anything else is not a multi-decision and falls through to the usual reading."""
     parts = [p.strip() for p in _SPLIT.split(text) if p and p.strip()]
-    if not 2 <= len(parts) <= MAX_MULTI:
-        return None
-    decided, previous = [], None
+    decided, previous, expanded_range = [], None, False
     for part in parts:
-        m = _VERB_FIRST.match(part) or _LABEL_FIRST.match(part)
+        m = _VERB_RANGE.match(part)
         if m:
-            previous = "approve" if m.group("a") else "no" if m.group("n") else "later"
+            previous = _verb(m)
+        span = m or (_BARE_RANGE.match(part) if previous else None)
+        if span:
+            expanded_range = True
+            first, last = span.group("start").upper(), span.group("end").upper()
+            start, end = int(first[1:]), int(last[1:])
+            if (first[0] != last[0] or str(start) != first[1:] or str(end) != last[1:]
+                    or not (0 < start < end < start + MAX_MULTI)):
+                return {"say": f"I read an invalid range. Use two labels with the same letter in ascending order, up to {MAX_MULTI} items. {reply_formats()}",
+                        "do": None, "dos": []}
+            decided.extend((previous, f"{first[0]}{number}") for number in range(start, end + 1))
+        elif m := _VERB_FIRST.match(part) or _LABEL_FIRST.match(part):
+            previous = _verb(m)
             decided.append((previous, m.group("label")))
-        elif previous and _BARE_LABEL.match(part):
-            decided.append((previous, _BARE_LABEL.match(part).group("label")))      # "approve P2 and P1": the second inherits the verb
+        elif previous and (m := _BARE_LABEL.match(part)):
+            decided.append((previous, m.group("label")))
         else:
             return None
 
-    def refuse(why: str) -> dict:
-        return {"say": f"I read {len(decided)} decisions but {why}, so I applied none. Send them one at a time, for example 'approve {decided[0][1].upper()}'.", "do": None, "dos": []}
+    if len(decided) < 2 or (len(parts) > MAX_MULTI and not expanded_range):
+        return None
 
+    def refuse(why: str) -> dict:
+        return {"say": f"I read {len(decided)} decisions but {why}, so I applied none. {reply_formats()}", "do": None, "dos": []}
+
+    if len(decided) > MAX_MULTI:
+        return refuse(f"a batch can include up to {MAX_MULTI} labels")
     seen, dos = set(), []
     for verb, token in decided:
         key = token.upper()
@@ -863,7 +916,7 @@ def _multi(text: str, open_items: list, msg_time: Optional[float] = None) -> Opt
         seen.add(key)
         found = _by_label(open_items, token)
         if len(found) != 1:
-            return refuse(f"{key} is not open here (open here: {_labels_of(open_items)})")
+            return refuse(f"{key} is not open here")
         item = found[0]
         if msg_time is not None and item.get("sent_at") is not None and msg_time < int(item["sent_at"]):
             return refuse(f"{key} was sent again after your message")
@@ -895,9 +948,11 @@ def interpret(text: str, state: dict, now_ts: float, parse: Callable, msg_time: 
     # clock has one-second resolution, so anything stamped in the same second may have been typed before the echo), and
     # before the echo expired, judged at that message's own time.
     if echo and echo.get("armed_at") is not None and int(echo["armed_at"]) < msg_time < echo.get("expires", 0):
-        named = _VERB_FIRST.match(text) or _LABEL_FIRST.match(text)
+        titled = _TITLE_REPLY.match(text)
+        named = titled or _VERB_FIRST.match(text) or _LABEL_FIRST.match(text)
         armed_item = state["items"].get(echo["item"]) or {}
-        if _YES.match(text) or (named and named.group("a") and str(armed_item.get("label") or "").lower() == named.group("label").lower()):
+        if _YES.match(text) or (named and named.group("a") and (not titled or _title_matches(titled, armed_item))
+                                and str(armed_item.get("label") or "").lower() == named.group("label").lower()):
             state["echo"] = None                               # a plain yes, or a yes that names the very request awaiting it, matched by CODE
             return {"say": None, "do": {"op": echo["op"], "item": echo["item"], "confirmed": True}}
     # Anything else the owner says ends the pending confirmation, on EVERY path below: the confirming yes must be the
@@ -905,15 +960,21 @@ def interpret(text: str, state: dict, now_ts: float, parse: Callable, msg_time: 
     state["echo"] = echo = None
     if _SECRETISH.search(text):
         return {"say": "That looks like a secret; I did not keep it. Rotate it if it is real, and reply again in plain words.", "do": None}
+    # Treat the text after a labelled colon as a title, even when it contains words used by a stop command.
+    if _TITLE_REPLY.match(text) or _REFERENCE_REPLY.match(text):
+        direct = _direct(text, open_items, msg_time)
+        if "confirm" in direct:
+            return {"say": _echo(state, direct["confirm"], now_ts), "do": None}
+        return direct
     if _STOP_ADVISOR.search(text):
         return {"say": "Advisor approvals stopped. Approvals you gave stay; none new will be made.", "do": {"op": "stop_advisor"}}
     if _STOP_ALL.match(text):
         return {"say": "Paused. The agents will not start new work until you resume.", "do": {"op": "pause_run"}}
     if _BLANKET.search(text):
-        return {"say": "I will not approve in bulk. Name the one you mean, or say no.", "do": None}
+        return {"say": f"I will not approve in bulk. {reply_formats()}", "do": None}
     names = {i["name"] for i in open_items} | {str(i["label"]).lower() for i in open_items if i.get("label")}
     if not open_items:
-        return {"say": "Nothing is waiting on you right now.", "do": None}
+        return {"say": f"Nothing is waiting on you right now. {reply_formats()}", "do": None}
     direct = _direct(text, open_items, msg_time)
     if direct is not None:
         if "confirm" in direct:
@@ -921,17 +982,17 @@ def interpret(text: str, state: dict, now_ts: float, parse: Callable, msg_time: 
         return direct
     parsed = parse(text, open_items, echo)
     if parsed is None or parsed["verdict"] == "unclear" or parsed["confidence"] < 0.8:
-        return {"say": f"I did not catch that. Name the request: approve {open_items[0].get('label') or 'P1'}, no {open_items[0].get('label') or 'P1'}, "
-                       f"later {open_items[0].get('label') or 'P1'}, or {open_items[0].get('label') or 'P1'}? to ask. Open here: {_labels_of(open_items)}.", "do": None}
+        return {"say": f"I did not catch that. {reply_formats()}", "do": None}
     verdict = parsed["verdict"]
     target = parsed["target"] if str(parsed["target"]).lower() in {str(n).lower() for n in names} else (open_items[0]["name"] if len(open_items) == 1 else None)
     if target is None:
-        return {"say": "Which one: " + ", ".join(sorted(i.get("label") or i["name"] for i in open_items)) + "? Reply like 'approve " + (open_items[0].get("label") or "P1") + "'.", "do": None}
+        labels = _clip(_labels_of(open_items), 90)
+        return {"say": f"Which one: {labels}? {reply_formats()}", "do": None}
     item = next(i for i in open_items if i["name"] == target or str(i.get("label") or "").lower() == str(target).lower())
     if verdict == "question":
         return {"say": plain(item.get("detail") or item.get("ask") or "No more detail.", 300), "do": None, "item": item["id"]}
     if parsed["condition"]:
-        return {"say": "I can only approve or decline this as written. Say yes to approve as sent, or no.", "do": None}
+        return {"say": f"I can only approve or decline this as written. {reply_formats()}", "do": None}
     if verdict == "no":
         state["echo"] = None
         return {"say": None, "do": {"op": "decline", "item": item["id"]}}
@@ -1152,12 +1213,14 @@ def _cycle_locked(owner, channel, state_path, clock, gather, author, parse, appl
                     ids.append(do["item"])
                 result = {"say": multi["say"] or " ".join(n for n in notes if n)[:300], "do": None, "item": ids[0] if ids else None, "items": ids,
                           "out": ("applied:multi" if all_ok else "failed") if ids else None}
+                if not all_ok:
+                    result["say"] = f"{result['say'][:100]} {reply_formats()}".strip()
             else:
                 result = interpret(text, view, now_ts, parse, msg_time=message["time"])
             if view is not state:
                 state.update({k: v for k, v in view.items() if k != "items"})      # every change the interpreter made (a hidden request's echo is cleared)
-                if hidden and result["say"] == "Nothing is waiting on you right now.":
-                    result["say"] = "That request is waiting on its own topic. Answer it there."
+                if hidden and (result["say"] or "").startswith("Nothing is waiting"):
+                    result["say"] = f"That request is waiting on its own topic. Answer it there. {reply_formats()}"
             say = result["say"]
             apply_status = None
             if result["do"] is not None:
@@ -1166,6 +1229,8 @@ def _cycle_locked(owner, channel, state_path, clock, gather, author, parse, appl
                 apply_status = status
                 if status in ("done", "stale"):
                     _after_action(result["do"], state, now_ts)
+                elif not say:
+                    say = f"I could not save that reply. {reply_formats()}"
             before = len(pub)
             delivered = _say(reply_ch, send_fn, state, now_ts, say, health)
             ack = pub[-1] if len(pub) > before else None
@@ -1176,12 +1241,16 @@ def _cycle_locked(owner, channel, state_path, clock, gather, author, parse, appl
                 else:
                     state["echo"] = None                    # an echo the owner cannot have seen confirms nothing
             outcome.append("reply")
-            _track(state, message, reply_ch, ack, result, original, now_ts, apply_status, state_path.parent / "owner_messages.jsonl")
+            _track(state, message, reply_ch, ack, result, original, now_ts, apply_status, state_path.parent / "owner_messages.jsonl",
+                   format_ack=delivered and reply_formats() in (say or ""))
         except Exception as exc:
             log.warning("owner inbox reply failed: %s", type(exc).__name__)
             state["echo"] = None
+            before = len(pub)
+            delivered = _say(reply_ch, send_fn, state, now_ts, f"I could not process that reply. {reply_formats()}", health)
             health["sends_ok"] = False
-            _log_owner(state, message, original, "error", now_ts, state_path.parent / "owner_messages.jsonl")
+            _log_owner(state, message, original, "error", now_ts, state_path.parent / "owner_messages.jsonl",
+                       pub[-1] if len(pub) > before else None, format_ack=delivered)
         save()                   # each reply is durable before the next, so a crash replays at most one
     # 3. every waiting approval is shown at once (only quiet hours hold them), each slot reserved durably BEFORE its post.
     #    Authoring is bounded per cycle, so a long queue goes out over a few cycles. No digest and no status message is ever
@@ -1340,7 +1409,8 @@ def _evidence(path, record: dict) -> None:
         pass
 
 
-def _track(state: dict, message: dict, reply_ch: dict, ack, result: dict, text: str, now_ts: float, status=None, evidence=None) -> None:
+def _track(state: dict, message: dict, reply_ch: dict, ack, result: dict, text: str, now_ts: float, status=None, evidence=None,
+           *, format_ack: bool = False) -> None:
     """Remember which messages belong to which request (so they are deleted when it is resolved) and what became of the
     owner's words (so a reviewer can find the ones that were not acted on)."""
     refs = []
@@ -1384,16 +1454,16 @@ def _track(state: dict, message: dict, reply_ch: dict, ack, result: dict, text: 
         out = "echo"
     else:
         out = "asked" if item is not None else "other"
-    _log_owner(state, message, text, out, now_ts, evidence, ack)
+    _log_owner(state, message, text, out, now_ts, evidence, ack, format_ack=format_ack)
 
 
-def _log_owner(state: dict, message: dict, text: str, out: str, now_ts: float, evidence=None, ack=None) -> None:
+def _log_owner(state: dict, message: dict, text: str, out: str, now_ts: float, evidence=None, ack=None, *, format_ack: bool = False) -> None:
     stamp = float(message.get("time") or now_ts)
     state["log"] = (state["log"] + [{"id": str(message.get("id"))[:80], "topic": str(message.get("topic") or "")[:200], "t": stamp,
-                                     "text": text[:200], "out": out, "reviewed": False,
+                                     "text": text[:200], "out": out, "reviewed": False, "format_ack": format_ack,
                                      "ack": ack if isinstance(ack, str) and _MSG_ID.match(ack) else None}])[-MAX_LOG:]
     _evidence(evidence, {"id": str(message.get("id"))[:80], "topic": str(message.get("topic") or "")[:200], "t": stamp, "text": str(message.get("text") or text)[:2000],
-                         "out": out, "ack": ack})
+                         "out": out, "ack": ack, "format_ack": format_ack})
 
 
 def _after_action(do: dict, state: dict, now_ts: float) -> None:
