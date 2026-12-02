@@ -377,6 +377,7 @@ def digest_facts_factory(owner: str):
     def facts() -> dict:
         from datetime import datetime, timezone
         from core.database import LazyUsageRun, SessionLocal
+        from src import lazy_usage_development as development
         from src import lazy_usage_runtime as rt
         from src import owner_decisions as od
         db = SessionLocal()
@@ -392,7 +393,11 @@ def digest_facts_factory(owner: str):
                 line = f"Last run {run.state.replace('_', ' ')}."
             decided = sum(1 for d in ledger.active(db, owner) if d.get("actor") == "advisor" and d.get("kind") == "approval"
                           and (ledger._stamp(d.get("created")) or cutoff) >= cutoff)
-            return {"owner_load": load, "advisor_decided": decided, "acceptances": acceptances, "run": line}
+            week = (cutoff - timedelta(days=6)).replace(tzinfo=None)
+            recent = db.query(LazyUsageRun.checkpoint).filter(LazyUsageRun.created_by == owner,
+                                                              LazyUsageRun.updated_at >= week)
+            return {"owner_load": load, "advisor_decided": decided, "acceptances": acceptances, "run": line,
+                    "weekly_development": development.weekly_items((cp for (cp,) in recent), week)}
         finally:
             db.close()
     return facts
