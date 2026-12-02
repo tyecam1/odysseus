@@ -18,14 +18,19 @@ Effect: `no_delivery_turns` stops rising on gated queues; approval backlog stops
 Implementation: admission gate check in the candidate assessor (one condition, ~10 lines +
 tests).
 
-## B. Code: log plan-validation errors with the skip **[advisor]**
+## B. Code: say why a coordinator plan was rejected **[advisor]**
 
-Run 5d540fd6's coordinator skipped a dispatch with `plan_validation_failed` and no detail; the
-card's plan lived in an unmerged PR (#708) — diagnosed only by hand. Log the validation error
-text with the skip reason so coordinators and supervisors see why.
-Effect: turns an opaque skip into an actionable signal (here: "plan not on the merged branch").
-Sketch: the skip-recording site in the run loop already holds the validation exception text —
-include it in the skip reason string and the ledger row.
+Run 5d540fd6 skipped with `plan_validation_failed` and no detail. The code sets that reason when
+`parse_plan` (`src/lazy_usage_coordinator.py`) rejects the **coordinator model's own output**: it
+needs strict JSON with exactly three keys, bounded sizes and refs from the candidates it was shown.
+It does not concern a card's `## Plan` section. Which rule failed in that run is unknown.
+
+Correction (2026-12-02): an earlier version of this section said the cause was a card plan held in an
+unmerged PhD PR. That was never checked and is wrong.
+
+Effect: a rejected coordinator turn becomes diagnosable, and a recurring format fault can be fixed.
+Sketch: have `parse_plan` yield a fixed rejection code (not-json, wrong-keys, unknown-ref, size) and
+record the code with the skip; never record the model's text.
 
 ## C. Code: expired-retry provider re-probe on parked ticks **[controller]**
 
@@ -78,6 +83,6 @@ cards or produce a precise owner ask.
 
 ## Context numbers at writing time
 
-Open PRs: odysseus 16, obsidian-PhD ~30, misumi 4. Ledger: 11 awaiting_approval,
+Open PRs: odysseus 16, obsidian-PhD 89 (corrected 2026-12-02; an earlier query was capped at 30), misumi 4. Ledger: 11 awaiting_approval,
 16 unverified, 5 owner_acceptance, 2 protected_handoff. Codex weekly 98% (parks until
 2026-12-05 14:23Z). Advisor: 2 verdicts, 6 hints auto-adopted, 4 proposals (this document).

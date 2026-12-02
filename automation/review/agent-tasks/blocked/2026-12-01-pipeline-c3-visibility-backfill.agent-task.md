@@ -3,7 +3,8 @@ artifact_type: agent-task
 task_schema: agent-task/v2
 task_id: 2026-12-01-pipeline-c3-visibility-backfill
 title: "Queue-visibility backfill + sweep periodic tick"
-status: ready
+status: blocked
+blocked_by: 2026-12-01-pipeline-c1-merge-evaluator
 priority: high
 task_type: implementation
 created_by: operator-directed-claude-code
@@ -44,6 +45,8 @@ denied_paths:
   - "**/*password*"
 result_path: docs/runtime-work-packages/2026-12-01-pipeline-c3-visibility-backfill.md
 ---
+
+> **Blocked (2026-12-02).** Waits for C1: it feeds the C1 evaluator. Move to ready only after the C1 change is merged to dev.
 
 ## Plan (from the governing plan authored by claude-opus-5-5, 2026-12-01; step 0 verifies against HEAD)
 

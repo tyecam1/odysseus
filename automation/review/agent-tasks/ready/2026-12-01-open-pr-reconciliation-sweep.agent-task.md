@@ -45,8 +45,8 @@ Owner directive (2026-12-01): scan all PRs and make the dev branch (and the lazy
 queue) aware of them — there is more open work than the queue reflects. Live scan
 2026-12-01: odysseus has 16 open PRs (#207, #217, #218, #241, #242, #244, #251, #252,
 #265, #266, #280, #281, #284, #349, #350, #351), several open since early November with
-no card tracking them; obsidian-PhD has ~30 open review/task PRs whose merges are owner
-taps (already surfaced to the owner); misumi has 4 (#92, #106, #107, #108).
+no card tracking them; obsidian-PhD has 89 open PRs (2026-12-02 count), mostly review/task PRs whose merges are owner
+taps; misumi has 4 (#92, #106, #107, #108).
 
 ## Plan (written 2026-12-01 by the controller; step 0 is to verify it against HEAD)
 
