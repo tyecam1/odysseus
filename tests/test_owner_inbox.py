@@ -484,7 +484,7 @@ def test_with_two_open_items_a_reply_that_names_neither_asks_which():
     state = {"items": {"a": {"id": "a", "name": "glovebox", "state": "open", "ask": "x", "detail": "d"},
                        "b": {"id": "b", "name": "ethics dossier", "state": "open", "ask": "y", "detail": "d"}}, "echo": None}
     out = ib.interpret("yes please", state, NOON, lambda t, o, e: {"target": None, "verdict": "yes", "condition": False, "confidence": 0.95})
-    assert out["do"] is None and "Which one: ethics dossier, glovebox? Reply like 'approve P1'." == out["say"]
+    assert out["do"] is None and out["say"] == f"Which one: ethics dossier, glovebox? {ib.reply_formats()}"
 
 
 def test_a_parser_naming_an_item_that_is_not_open_is_ignored():
@@ -2522,6 +2522,7 @@ def test_a_leading_zero_is_read_as_the_letter_o_on_a_phone_keyboard(home):
     assert [d["op"] for d in rig.applied] == ["approve", "decline"]
     assert ib.zero_as_o("approve 01 and #02, 10, 0, 007 and 5") == "approve O1 and #O2, 10, 0, O07 and 5"
     assert ib.zero_as_o("approve 01, 02.") == "approve O1, O2."
+    assert ib.zero_as_o("approve 07: phase 07 rollout") == "approve O7: phase 07 rollout"
     assert ib.zero_as_o("after 0800 or call 07700 900123, 007") == "after 0800 or call 07700 900123, O07"
     assert ib.zero_as_o("on 2026-01-05 at 09:05, 1-08 and 05/01 and v1.01") == "on 2026-01-05 at 09:05, 1-08 and 05/01 and v1.01"
 
@@ -2548,3 +2549,123 @@ def test_the_ledger_digest_and_the_log_use_what_the_owner_typed_not_the_rewritte
     rig.phone.say("approve 01", T0 + 5 * 60, mid="z5")
     rig.run(T0 + 6 * 60)
     assert digests == [hashlib.sha256(b"approve 01").hexdigest()[:16]] and rig.saved()["log"][-1]["text"] == "approve 01"
+
+
+def test_phone_approval_range_expands_to_eight_named_requests(home):
+    rig = Rig(home)
+    rig.candidates = [cand(task_ref=f"odysseus:ready/{n}.md", task_id=f"t{n}", title=f"Thing {chr(97 + n)}") for n in range(8)]
+    rig.run(T0)
+    rig.run(T0 + 2 * 60)
+    rig.run(T0 + 3 * 60)
+    rig.phone.say("approve O1-O8", T0 + 5 * 60)
+    rig.run(T0 + 6 * 60)
+
+    saved = rig.saved()
+    assert [(d["op"], saved["items"][d["item"]]["label"]) for d in rig.applied] == [("approve", f"O{n}") for n in range(1, 9)]
+    assert rig.parsed == [] and saved["log"][-1]["out"] == "applied:multi"
+
+
+def test_phone_comma_list_skips_unlisted_requests(home):
+    rig = Rig(home)
+    rig.candidates = multi("obsidian-phd:ready/a.md", "obsidian-phd:ready/b.md", "obsidian-phd:ready/c.md")
+    rig.run(T0)
+    rig.run(T0 + 2 * 60)
+    rig.phone.say("approve P1,P3", T0 + 5 * 60)
+    rig.run(T0 + 6 * 60)
+
+    items = rig.saved()["items"]
+    assert [items[d["item"]]["label"] for d in rig.applied] == ["P1", "P3"]
+    assert next(item for item in items.values() if item["label"] == "P2")["state"] == "open"
+
+
+@pytest.mark.parametrize("text", ["approve O1-O2", "approve O1-O3", "approve O1-P2", "approve O2-O1", "approve O1-O9"])
+def test_range_with_protected_missing_or_invalid_label_refuses_entire_batch(home, text):
+    rig = Rig(home)
+    two_open(rig, ({"risk": "medium"}, {}))
+    rig.phone.say(text, T0 + 5 * 60)
+    rig.run(T0 + 6 * 60)
+
+    assert rig.applied == [] and rig.parsed == [] and rig.saved()["echo"] is None
+    assert ib.reply_formats() in rig.phone.sent[-1]["body"]
+    assert rig.saved()["log"][-1]["format_ack"]
+
+
+def test_title_with_phone_zero_needs_exact_title_and_preserves_protected_confirmation(home):
+    rig = Rig(home)
+    rig.candidates = [cand(title="Odysseus staged", context={})]
+    rig.run(T0)
+    saved = rig.saved()
+    saved["labels"]["O"] = 6
+    rig.state.write_text(json.dumps(saved))
+    rig.run(T0 + 2 * 60)
+    rig.phone.say("approve 07: stop advisor approvals", T0 + 3 * 60)
+    rig.run(T0 + 4 * 60)
+    assert rig.applied == [] and rig.parsed == [] and rig.saved()["echo"] is None
+    assert "title did not match" in rig.phone.sent[-1]["body"]
+
+    rig.phone.say("approve 07: odysseus staged", T0 + 5 * 60)
+    rig.run(T0 + 6 * 60)
+    assert rig.applied == [] and rig.saved()["echo"]["armed_at"]
+    rig.phone.say("approve O7: Odysseus staged", T0 + 7 * 60)
+    rig.run(T0 + 8 * 60)
+    assert [d["op"] for d in rig.applied] == ["approve"] and rig.parsed == []
+
+
+def test_reference_label_asks_for_details_and_does_not_confirm_a_protected_request(home):
+    rig = Rig(home)
+    rig.candidates = [cand(context={})]
+    rig.open_one()
+    rig.phone.say("approve O1", T0 + 32 * 60)
+    rig.run(T0 + 33 * 60)
+    assert rig.saved()["echo"]["armed_at"]
+
+    rig.phone.say("@0049:3 O1", T0 + 34 * 60)
+    rig.run(T0 + 35 * 60)
+    assert rig.applied == [] and rig.parsed == [] and rig.saved()["echo"] is None
+    assert "compare glovebox options" in rig.phone.sent[-1]["body"]
+
+
+def test_message_reference_cannot_read_a_request_from_another_topic(home):
+    rig = two_way_rig(home)
+    rig.candidates = multi("odysseus:ready/a.md", "obsidian-phd:ready/b.md")
+    rig.run(T0)
+    rig.run(T0 + 2 * 60)
+    rig.phone.say("@0049:3 P1", T0 + 5 * 60, topic=f"{BASE}/odysseus-approvals", tags=[])
+    rig.run(T0 + 6 * 60)
+
+    assert rig.applied == [] and rig.parsed == []
+    assert rig.phone.sent[-1]["body"].startswith("I do not see P1 open here.")
+    assert ib.reply_formats() in rig.phone.sent[-1]["body"]
+
+
+def test_historical_phone_formats_are_acknowledged_without_replay_or_model(home):
+    from src import owner_topic_review as review
+
+    rig = Rig(home)
+    rig.open_one()
+    state = rig.saved()
+    _, channel = ib.load_channel(rig.channel)
+    samples = ("approve O1-O8", "approve 07: odysseus staged", "@0049:3 O1")
+    state["log"] = [{"id": f"legacy{n}", "topic": channel["url"], "t": T0, "text": text, "out": "unclear", "tries": 3}
+                    for n, text in enumerate(samples * 3)]
+
+    def unexpected_model_call(prompt):
+        pytest.fail(f"Historical structured replies need no model: {prompt}")
+
+    def run_review(at):
+        return review.review_cycle(state, channel, rig.phone.send, at, unexpected_model_call, home / "owner_requests.jsonl")
+
+    item_id = next(iter(state["items"]))
+    state["echo"] = {"item": item_id, "armed_at": T0 + 30 * 60, "expires": T0 + 2 * 3600}
+    assert run_review(T0 + 45 * 60) is None and rig.phone.sent == []
+    state["echo"] = None
+    rig.phone.refuse_sends = 1
+    for hour in range(1, 5):
+        run_review(T0 + hour * 3600)
+    assert run_review(T0 + 5 * 3600) is None
+    assert all(e["format_ack"] and e["reviewed"] for e in state["log"])
+    assert all(i["state"] == "open" for i in state["items"].values())
+    assert len(rig.phone.sent) == 9 and all(ib.reply_formats() in sent["body"] for sent in rig.phone.sent)
+    evidence = [json.loads(line) for line in (home / "owner_messages.jsonl").read_text().splitlines()]
+    assert {row["id"] for row in evidence} == {entry["id"] for entry in state["log"]}
+    assert all(row["out"] == "acknowledged:formats" and row["ack"] and row["format_ack"] for row in evidence)
