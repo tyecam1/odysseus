@@ -43,9 +43,11 @@ def test_card_facts_are_built_from_the_card_and_the_fingerprint_moves_with_anyth
     base = {"title": "Glovebox shortlist", "risk_level": "medium", "allowed_paths": ["a/**"], "notes": "n"}
     facts = glue.card_facts(base)
     assert facts["card_line"] == "Glovebox shortlist, medium risk" and len(facts["fp"]) == 64
-    for change in ({"title": "Other"}, {"risk_level": "high"}, {"allowed_paths": ["b/**"]}, {"notes": "changed"}, {"executor": "x"}):
+    for change in ({"title": "Other"}, {"risk_level": "high"}, {"allowed_paths": ["b/**"]}, {"notes": "changed"},
+                   {"executor": "x"}, {"owner_gate_class": "security"}, {"approval_required": False},
+                   {"branch": "another-branch"}):
         assert glue.card_facts({**base, **change})["fp"] != facts["fp"]
-    assert glue.card_facts({**base, "irrelevant": 1})["fp"] == facts["fp"]
+    assert facts["fp"] == rt.card_revision(base, "")
 
 
 def gated(add, **meta):
@@ -75,6 +77,18 @@ def test_a_high_risk_approval_reaches_the_phone_and_the_delegation_question_does
     assert [c["kind"] for c in out] == ["approval"]                    # nothing the advisor could decide, so no delegation ask
     assert out[0]["task_id"] == "g" and len(out[0]["scope"]) == 64 and len(out[0]["fp"]) == 64
     assert out[0]["card_line"] == "g, high risk"                       # identity from the card, not from a model
+
+
+def test_the_displayed_protection_uses_the_same_card_snapshot_as_the_revision(db, frontier, monkeypatch):  # noqa: F811
+    add, _ = frontier
+    _, meta = gated(add, owner_gate_class="security")
+    revisions = iter([(meta, "Original"), ({**meta, "owner_gate_class": "none"}, "Changed")])
+    monkeypatch.setattr(rt, "all_owed_reviews", lambda db_, owner: [debt()])
+    monkeypatch.setattr(rt, "_contract", lambda *args: next(revisions))
+    [candidate] = glue.gather(OWNER)
+    assert candidate["fp"] == rt.card_revision(meta, "Original")
+    assert candidate["context"]["owner_gate_class"] == "security"
+    assert next(revisions)[1] == "Changed"
 
 
 def test_while_the_advisor_worker_is_not_shipped_nobody_is_asked_to_delegate_and_unclassified_cards_stay_on_the_phone(db, frontier, monkeypatch):  # noqa: F811
@@ -174,6 +188,19 @@ def test_a_confirmed_approval_is_bound_to_the_current_scope(db, frontier, monkey
     assert ledger.listing(db, OWNER)[0]["via"] == "phone-reply"
 
 
+def test_a_card_made_protected_after_display_cannot_use_the_old_reply(db, frontier, monkeypatch):  # noqa: F811
+    add, _ = frontier
+    record, meta = gated(add, owner_gate_class="none")
+    item = item_for(record, meta)
+    changed = {**meta, "owner_gate_class": "security"}
+    assert rt.approval_scope(changed) == item["scope"]
+    monkeypatch.setattr(rt, "all_owed_reviews", lambda db_, owner: [debt()])
+    monkeypatch.setattr(rt, "_contract", lambda *args: (changed, ""))
+    _, status = glue.apply_factory(OWNER)(confirm(item), {item["id"]: item}, "d")
+    assert status == "stale"
+    assert ledger.listing(db, OWNER) == []
+
+
 def test_an_approval_that_is_not_confirmed_is_never_written(db, frontier, monkeypatch):  # noqa: F811
     add, _ = frontier
     record, meta = gated(add)
@@ -204,9 +231,36 @@ def test_a_changed_or_closed_item_is_stale_and_nothing_is_written(db, frontier, 
     assert status == "stale" and ledger.approved_scopes(db, OWNER) == frozenset()
 
 
+@pytest.mark.parametrize("op", ["decline", "defer"])
+def test_a_stale_nonapproval_cannot_suppress_a_changed_card(db, frontier, monkeypatch, op):  # noqa: F811
+    add, _ = frontier
+    record, meta = gated(add)
+    monkeypatch.setattr(rt, "all_owed_reviews", lambda db_, owner: [debt()])
+    item = item_for(record, meta)
+    item["fp"] = "e" * 64
+    _, status = glue.apply_factory(OWNER)({"op": op, "item": item["id"]}, {item["id"]: item}, "d")
+    assert status == "stale"
+    assert ledger.listing(db, OWNER) == []
+
+
+def test_a_replayed_reply_cannot_record_a_second_outcome_after_the_first_commit(db, frontier, monkeypatch):  # noqa: F811
+    add, _ = frontier
+    record, meta = gated(add)
+    monkeypatch.setattr(rt, "all_owed_reviews", lambda db_, owner: [debt()])
+    item = item_for(record, meta)
+    items = {item["id"]: item}  # inbox snapshot still says open after the ledger commit
+    assert glue.apply_factory(OWNER)(confirm(item), items, "first")[1] == "done"
+    assert glue.apply_factory(OWNER)({"op": "decline", "item": item["id"]}, items, "replayed")[1] == "stale"
+    decisions = ledger.listing(db, OWNER)
+    assert len(decisions) == 1
+    assert decisions[0]["kind"] == "approval"
+    assert ledger.approved_scopes(db, OWNER) == {("odysseus", "g", item["scope"])}
+
+
 def test_decline_defer_and_the_delegation_switch_are_written(db, frontier, monkeypatch):  # noqa: F811
     add, _ = frontier
     record, meta = gated(add)
+    monkeypatch.setattr(rt, "all_owed_reviews", lambda db_, owner: [debt()])
     scope = rt.approval_scope(meta)
     apply = glue.apply_factory(OWNER)
     item = item_for(record, meta)
