@@ -3,7 +3,8 @@ artifact_type: agent-task
 task_schema: agent-task/v2
 task_id: 2026-12-01-post-verification-closure-pipeline
 title: "Post-verification closure pipeline: open PRs stop piling up — lazyUsage progresses unfinished ones and merges finished ones on the verdict chain"
-status: ready
+status: blocked
+blocked_by: 2026-12-01-pipeline-c4-owner-veto-audit
 priority: high
 task_type: design-and-staged-implementation
 created_by: operator-directed-claude-code
@@ -48,6 +49,8 @@ denied_paths:
   - "**/*password*"
 result_path: docs/runtime-work-packages/2026-12-01-post-verification-closure.md
 ---
+
+> **Blocked (2026-12-02).** Umbrella design only. It is never dispatched as one build task; the work is the C1-C4 cards. It stays in blocked/ until all four are done, then closes as done. The blocked_by entry names C4 only because the field holds one id.
 
 ## Governing plan (authored by claude-opus-5-5 on operator direction, 2026-12-01)
 
