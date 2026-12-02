@@ -22,6 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from core.database import EstateExecution, LazyUsageRun, ParkLease, utcnow_naive
 from scripts import agentic_portfolio as portfolio
 from src import estate_router, estate_write_lane, park_lease_ops
+from src import merge_evaluation_stage, merge_evaluator
 from src.delegation_preflight import delegation_preflight
 from src import lazy_usage_coordinator as coordinator
 from src.estate_worker_client import WorkerTransportError, call_worker
@@ -321,6 +322,9 @@ def _charge(run, **counts):
 
 
 def _finish(db, run, state, reason):
+    if (state in {"completed", "budget_exhausted"} and
+            run.state not in {"stop_requested", "stopping"}):
+        _request_merge_evaluation(run, "tranche:" + str(run.counters.get("paid_calls", 0)))
     run.state, run.terminal_reason, run.finished_at = state, reason, utcnow_naive()
     return _save(db, run, next_action="fresh_activation" if state == "budget_exhausted" else "none")
 
@@ -346,6 +350,8 @@ def _park(db, run, reason, *, automatic=True, recheck_seconds=None, next_action=
     db.refresh(run, attribute_names=["state"])
     if run.state not in {"stop_requested", "stopping"}:
         run.state = "paused"
+        if next_action == "advisor_review":
+            _request_merge_evaluation(run, "tranche:" + str(run.counters.get("paid_calls", 0)))
     wait = recheck_seconds or RECHECK_SECONDS
     return _save(db, run, pause_reason=reason, next_action=next_action or ("event_recheck" if automatic else "operator_resume"),
                  recheck_at=(utcnow_naive() + timedelta(seconds=wait)).isoformat() if automatic else None)
@@ -956,10 +962,12 @@ def _task_scope(run):
     return None
 
 
-def _ledger_put(run, task_ref, revision, kind, outcome, execution_id=None):
+def _ledger_put(run, task_ref, revision, kind, outcome, execution_id=None, *, delivery_sha=None, author=None):
     ledger = dict(run.checkpoint.get("ledger") or {})
     ledger[task_ref] = {"revision": revision, "kind": kind, "outcome": outcome,
                         "execution_id": execution_id, "at": utcnow_naive().isoformat()}
+    if delivery_sha:
+        ledger[task_ref].update(delivery_sha=delivery_sha, author_provider=author, run_id=run.id)
     if len(ledger) > LEDGER_MAX:
         for ref in sorted(ledger, key=lambda r: ledger[r].get("at") or "")[:len(ledger) - LEDGER_MAX]:
             del ledger[ref]
@@ -1351,6 +1359,75 @@ def _card_meta(checkpoint, frontier):
     return {}
 
 
+def _request_merge_evaluation(run, stage_id):
+    checkpoint = run.checkpoint or {}
+    if stage_id not in (checkpoint.get("merge_ledger") or {}):
+        pending = list(checkpoint.get("merge_evaluation_pending") or [])
+        if stage_id not in pending:
+            _checkpoint(run, merge_evaluation_pending=[*pending, stage_id])
+
+
+def request_merge_sweep(db, run_id, owner, sweep_id):
+    """Entry point for C3's sweep tick, using the same owner and run ledger."""
+    if not isinstance(sweep_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", sweep_id):
+        raise RunError(422, "invalid sweep identifier")
+    run = _load(db, run_id, owner)
+    _request_merge_evaluation(run, "sweep:" + sweep_id)
+    return _save(db, run)
+
+
+def _merge_cards(repo_scope, ledger, run_id):
+    frontier = refresh_frontier(repo_scope)
+    deliveries = {_task_key(ref): entry for ref, entry in ledger.items() if entry.get("delivery_sha")}
+    refs = {record["ref"] for record in frontier["records"]}
+    active_keys = {_task_key(ref) for ref in refs}
+    refs.update(ref for ref, entry in ledger.items() if entry.get("delivery_sha") and
+                _task_key(ref) not in active_keys)
+    cards = {}
+    for ref in sorted(refs):
+        repo_id = ref.split(":", 1)[0]
+        if repo_id not in repo_scope:
+            continue
+        card = _card_meta({"task_ref": ref, "repo_id": repo_id}, frontier)
+        delivery = deliveries.get(_task_key(ref))
+        if delivery:
+            card = {**card, "delivery_sha": delivery["delivery_sha"],
+                    "current_delivery": delivery.get("run_id") == run_id,
+                    "author_provider": delivery.get("author_provider")}
+        if card.get("linked_pr") or card.get("pull_request_url") or delivery:
+            cards.setdefault(repo_id, {})[ref] = card
+    return cards
+
+
+def _observe_merge_evaluation(db):
+    # Inventory and compare on GitHub without holding a run-row lock. A
+    # competing observer may read the same PRs but can only append once.
+    pending = LazyUsageRun.checkpoint["merge_evaluation_pending"][0].as_string()
+    run = (db.query(LazyUsageRun).filter(pending.isnot(None))
+           .order_by(LazyUsageRun.started_at).first())
+    if run is None:
+        db.commit()
+        return
+    checkpoint = run.checkpoint or {}
+    stage_id = checkpoint["merge_evaluation_pending"][0]
+    run_id, repo_scope, ledger = run.id, run.repo_scope, checkpoint.get("ledger") or {}
+    db.commit()
+    try:
+        cards = _merge_cards(repo_scope, ledger, run_id)
+        batch = merge_evaluation_stage.evaluate_batch(repo_scope, cards, merge_evaluator.load_policy(), family=_family)
+    except Exception:
+        log.exception("C1 merge evaluation could not read its inputs")
+        batch = {"mode": "dry-run", "at": utcnow_naive().isoformat() + "+00:00",
+                 "events": [{"repo_id": repo_id, **merge_evaluator.decision("PARK", "evaluation_inputs_unavailable")}
+                            for repo_id in repo_scope]}
+    run = _load(db, run_id)
+    pending = run.checkpoint.get("merge_evaluation_pending") or []
+    if stage_id in pending:
+        run.checkpoint = merge_evaluation_stage.append_batch(run.checkpoint, stage_id, batch)
+        _checkpoint(run, merge_evaluation_pending=[key for key in pending if key != stage_id])
+    db.commit()
+
+
 def _owner_task_status(checkpoint, frontier):
     record = next((r for r in frontier["records"] if r["ref"] == checkpoint["task_ref"]), None)
     if record:
@@ -1570,7 +1647,11 @@ def _observe(db, run):
             cause = ("finalize_failed" if fin_failed else "scope_violation" if scope_failed else
                      str(result.get("error") or provider_result.get("error_code") or "verification_failed"))
             _failure(run, cause, scope=(task_ref, revision))
-    _ledger_put(run, task_ref, revision, kind, outcome, execution_id)
+    commit_sha = None
+    if finalization and finalization.get("committed") and not fin_failed and not scope_failed:
+        commit_sha = finalization.get("commit_sha")
+    _ledger_put(run, task_ref, revision, kind, outcome, execution_id, delivery_sha=commit_sha,
+                author=base["author_provider"])
     stages_map = dict(run.checkpoint.get("stages") or {})
     stages_map[task_ref] = stg
     if len(stages_map) > STAGES_MAX:
@@ -2129,6 +2210,7 @@ def lifecycle_tick():
     from core.database import SessionLocal
     db = SessionLocal()
     try:
+        _observe_merge_evaluation(db)
         # No row means no calls, no frontier scan and no paid work.
         run = db.query(LazyUsageRun).filter(LazyUsageRun.state.notin_(TERMINAL)).first()
         if run is None:

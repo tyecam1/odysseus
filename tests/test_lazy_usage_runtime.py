@@ -760,3 +760,34 @@ def test_api_rejects_unauthenticated_request_and_boolean_budgets(db, monkeypatch
         assert unauthenticated.get("/api/lazy-usage/status").status_code == 401
     assert client(["estate:execute"]).post("/api/lazy-usage/start", json={
         "budget_overrides": {"max_paid_calls": True}}).status_code == 422
+
+
+def test_tranche_end_and_sweep_append_c1_result_once_after_restart(db, frontier, monkeypatch):
+    from src import merge_evaluation_stage as stage
+
+    add, _ = frontier
+    record = add(linked_pr=42)
+    run_id = activate(db, max_paid_calls=0)
+    ended = rt.advance(db, run_id)
+    assert ended["checkpoint"]["merge_evaluation_pending"] == ["tranche:0"]
+    calls = []
+
+    def evaluate(scope, cards, policy, *, family):
+        calls.append((scope, cards))
+        return {"mode": "dry-run", "at": "2026-12-02T12:00:00+00:00",
+                "events": [rt.merge_evaluator.decision("PARK", "test_missing_evidence")]}
+
+    monkeypatch.setattr(stage, "evaluate_batch", evaluate)
+    with cdb.SessionLocal() as restarted:
+        rt._observe_merge_evaluation(restarted)
+        rt._observe_merge_evaluation(restarted)
+        assert rt.request_merge_sweep(restarted, run_id, "operator", "test-tick")
+        rt._observe_merge_evaluation(restarted)
+        rt.request_merge_sweep(restarted, run_id, "operator", "test-tick")
+        rt._observe_merge_evaluation(restarted)
+        checkpoint = restarted.get(LazyUsageRun, run_id).checkpoint
+    assert len(calls) == 2
+    assert record["ref"] in calls[0][1]["odysseus"]
+    assert set(checkpoint["merge_ledger"]) == {"tranche:0", "sweep:test-tick"}
+    assert checkpoint["merge_evaluation_pending"] == []
+    assert checkpoint["merge_ledger"]["tranche:0"]["events"][0]["debt"] == {"reason": "test_missing_evidence"}
