@@ -37,7 +37,7 @@ models retain their separate qualification policy.
 ## Decision authority: one chain for merge, acceptance and closure (operator, 2026-12-02)
 
 This is the single statement of who decides that work in **Odysseus, Misumi and obsidian-PhD** is merged, accepted,
-closed or superseded. Other documents point here instead of restating it.
+closed or superseded. Other documents should point here instead of restating it.
 
 1. Deterministic checks pass on the exact head or evidence (required checks, tests, lint).
 2. The newest Sol verifies that exact head or evidence.
@@ -45,12 +45,12 @@ closed or superseded. Other documents point here instead of restating it.
    the chain again.
 
 Do not ask the operator for any of these decisions, and do not require Sol to approve: Opus weighs its findings. A
-branch that is only updated from its base keeps its verdicts when its added and removed lines are unchanged. Never
-bypass branch protection.
+branch that is only updated from its base keeps its verdicts when its added and removed lines are unchanged and the
+required checks pass again on the new head. Never bypass branch protection.
 
-The operator is asked only for research judgement (for example research gate verdicts, or what counts as a
-contribution), money, credentials or accounts, deleting data, other people's consent, publishing outside the
-repositories, and physical work.
+The operator is still asked for: research judgement and research ethics (for example research gate verdicts, or what
+counts as a contribution), money, credentials, accounts and security permissions, deleting data, other people's
+consent, publishing or releasing outside the repositories, and physical work.
 
 **Keep handling central and light.** One rule, in one place, with one owner. Before adding a gate, card, debt type,
 document or exception, change the existing one and remove what it replaces. Duplicated or conflicting rules are defects.
