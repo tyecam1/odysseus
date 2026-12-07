@@ -37,6 +37,7 @@ _OPS = {"done": "done", "drop": "dropped", "later": "later"}
 _FAST = re.compile(r"\s*(done|drop|later)\s*[:\-]?\s*((?:\d+\s*(?:,|and|&|\s)\s*)*\d+)\s*[.!]?\s*", re.I)
 _HELP = "Which item should I mark? Try done 1 3, drop 2, or later 4."
 _STALE = "That reply predates the current list. Use the numbers on the latest list."
+_UNCONFIRMED = "I could not confirm today's list arrived, so I did not record that. Unticked items carry over tomorrow."
 _CAP = "Use a numbered reply for now: done 1 3, drop 2, or later 4."
 _SOURCE = "Source: PhD work items."
 _REPORT_ROOT = Path(__file__).resolve().parents[1] / "automation" / "review" / "reports"
@@ -69,7 +70,7 @@ def load_topic(home: Path) -> Optional[str]:
 def _empty() -> dict:
     return {"owner": None, "day": None, "items": [], "dropped": [], "processed": [], "published": [],
             "started": None, "posted_at": None, "ack_day": None, "acks": 0, "calls": [], "retire": [],
-            "last_list": None, "log": [], "stale": [], "history": []}
+            "last_list": None, "log": [], "stale": [], "history": [], "unconfirmed": None}
 
 
 def _num(value) -> bool:
@@ -139,6 +140,8 @@ def _read(path: Path) -> dict:
                            if isinstance(e, dict) and isinstance(e.get("url"), str) and len(e["url"]) <= 200 and isinstance(e.get("msg"), str) and inbox._MSG_ID.match(e["msg"])]
     if isinstance(data.get("last_list"), str) and inbox._MSG_ID.match(data["last_list"]):
         state["last_list"] = data["last_list"]
+    if isinstance(data.get("unconfirmed"), str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", data["unconfirmed"]):
+        state["unconfirmed"] = data["unconfirmed"]
     if isinstance(data.get("log"), list):
         state["log"] = [{"id": e["id"], "t": float(e["t"]), "text": e["text"][:200], "out": e["out"][:40], "reviewed": bool(e.get("reviewed"))}
                         for e in data["log"][-100:] if isinstance(e, dict) and isinstance(e.get("id"), str) and len(e["id"]) <= 80 and _num(e.get("t"))
@@ -199,7 +202,8 @@ def vault_source(vault: Optional[str] = None, today: Optional[date] = None) -> C
             for line in match[1].splitlines():
                 if ":" in line and not line.startswith((" ", "-", "\t")):
                     key, value = line.split(":", 1)
-                    front[key] = re.split(r"\s+#", value, maxsplit=1)[0].strip().strip("\"'")
+                    quoted = re.fullmatch(r"""(["'])(.*?)\1(?:\s+#.*)?""", value.strip())
+                    front[key] = quoted[2] if quoted else re.split(r"\s+#", value, maxsplit=1)[0].strip()
             if front.get("artifact_type") != "work-item" or front.get("status", "").lower() not in _OPEN:
                 continue
             stem = re.sub(r"[^A-Za-z0-9._-]", "_", path.stem)[:70]
@@ -408,18 +412,19 @@ def step(owner: str, channel: dict, url: str, state_path: Path, clock: Callable,
             return bool(send(ch, title, body, 3))
         except Exception as exc:
             log.warning("owner checklist post outcome unknown: %s", type(exc).__name__)
-            return True
+            return None  # unknown: the post may have been delivered
 
     def acknowledge(body, delay):
         if inbox.quiet(clock()) or state["acks"] >= MAX_ACKS_PER_DAY:
             return
         state["acks"] += 1
         save()  # reserve capacity before the network call, including ambiguous delivery
-        if post("PhD checklist reply", body) and pub:
+        if post("PhD checklist reply", body) is not False and pub:
             schedule(pub[-1], delay)
         save()
 
     handled = calls_now = 0
+    backlog = False
     for message in messages:
         mid = message["id"]
         if (not _num(message["time"]) or not inbox._MSG_ID.fullmatch(mid)
@@ -427,6 +432,7 @@ def step(owner: str, channel: dict, url: str, state_path: Path, clock: Callable,
                 or inbox.AGENT_TAG in (message.get("tags") or []) or first or message["time"] < state["started"]):
             continue
         if handled >= MAX_MESSAGES_PER_CYCLE:
+            backlog = True
             break
         handled += 1
         text = clean_text(message["text"], MAX_MESSAGE)
@@ -435,6 +441,8 @@ def step(owner: str, channel: dict, url: str, state_path: Path, clock: Callable,
         items = {item["id"]: item for item in state["items"]}
         if state["posted_at"] is not None and message["time"] < state["posted_at"]:
             result, reply = "stale", _STALE
+        elif state["unconfirmed"] is not None and state["unconfirmed"] == state["day"]:
+            result, reply = "unconfirmed", _UNCONFIRMED
         elif state["posted_at"] is not None:
             changes = ticks(mid)
             if not changes:
@@ -493,19 +501,23 @@ def step(owner: str, channel: dict, url: str, state_path: Path, clock: Callable,
         if not gone and entry["tries"] < 4:
             kept.append(dict(entry, tries=entry["tries"] + 1))
     state["retire"] = kept
-    if state["day"] != day and inbox.DIGEST_AT <= inbox.minutes_of_day(now) < inbox.QUIET_START:
+    if state["day"] != day and not backlog and inbox.DIGEST_AT <= inbox.minutes_of_day(now) < inbox.QUIET_START:
         before = {k: state[k] for k in ("day", "items", "posted_at", "dropped", "stale")}
         items, carried = build_day(state, source)
         state.update(day=day, items=items)
         if items or before["items"] or before["posted_at"] is None:
             state["posted_at"] = int(now)  # ntfy timestamps have one-second precision
             save()  # reserve the day before sending, including ambiguous delivery
-            if post(_title(now), render(items)):
+            sent = post(_title(now), render(items))
+            if sent is not False:
                 state["posted_at"] = int(clock())
                 if pub:
                     schedule(state["last_list"], 0)
                     state["last_list"] = pub[-1]
-                state["history"].extend({"day": day, "kind": "carried", "text": item["text"]} for item in carried)
+                if sent:
+                    state["history"].extend({"day": day, "kind": "carried", "text": item["text"]} for item in carried)
+                else:
+                    state["unconfirmed"] = day  # delivery unknown: keep the day and items, record no tick, carry nothing
                 outcome.append("daily")
             else:
                 state.update(before)  # definite refusal only; yesterday's numbers still apply
@@ -513,6 +525,8 @@ def step(owner: str, channel: dict, url: str, state_path: Path, clock: Callable,
     if reports is not None:
         try:
             _weekly_report(state, when.date(), reports)
+            if when.date().weekday() == 0:
+                _weekly_report(state, when.date() - timedelta(days=1), reports)
         except OSError as exc:
             log.warning("owner checklist review artifact failed: %s", type(exc).__name__)
     return ",".join(outcome) or ("first_run" if first else "idle")
