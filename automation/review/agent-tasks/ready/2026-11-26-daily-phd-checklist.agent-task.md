@@ -42,6 +42,11 @@ inputs:
   - src/owner_inbox_runtime.py
   - src/owner_ledger.py
 result_path: docs/runtime-work-packages/2026-11-26-daily-phd-checklist.md
+verification_evidence:
+  - result: "pass"
+    commit_sha: "66f41298e1e7045df3d292d77b465b054cc0487e"
+    ref: "lab /tmp/debtsuites-20261207/66f41298e1.log: 10961 passed, 0 failed; published as PR #369"
+    verified_by: "controller (claude-opus-5-5), 2026-12-07: full pytest suite on the lab in a throwaway worktree at exactly this commit"
 ---
 
 ## Plan (written 2026-11-26 by the controller; step 0 is to verify it against HEAD)

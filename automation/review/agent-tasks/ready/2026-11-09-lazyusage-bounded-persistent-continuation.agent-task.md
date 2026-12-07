@@ -59,6 +59,11 @@ denied_paths:
   - "**/*password*"
   - "**/*.pdf"
 result_path: docs/runtime-work-packages/2026-11-09-lazyusage-lab-persistence-acceptance.md
+verification_evidence:
+  - result: "pass"
+    commit_sha: "21f92aeda5ddcb415ef9413ac16923938c62e786"
+    ref: "docs-only commit: git diff --check clean; 3 relative links resolve at this commit (lab, 2026-12-07)"
+    verified_by: "controller (claude-opus-5-5), deterministic check on the lab"
 ---
 ## Plan (written 2026-11-26 by the controller; step 0 is to verify it against HEAD)
 **Goal in one line.** Complete the single unproven item — WRITE-lane live acceptance of the already-deployed durable /lazyUsage backend — without rebuilding any delivered runtime.

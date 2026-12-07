@@ -42,6 +42,11 @@ inputs:
   - AGENTS.md
   - docs/aoteru-model-host-routing-contract.md
 result_path: docs/runtime-work-packages/2026-11-26-avenue-to-develop.md
+verification_evidence:
+  - result: "pass"
+    commit_sha: "eda176992dc1008f51546ca032c71a31d640722e"
+    ref: "lab /tmp/debtsuites-20261207/eda176992d.log: 11001 passed, 0 failed; published tree-identical as PR #349 head f1ef567e (tree 23f004e6), merged 927d2c2df2ef51236c6220d04a462407c1a08215"
+    verified_by: "controller (claude-opus-5-5), 2026-12-07: full pytest suite on the lab in a throwaway worktree at exactly this commit"
 ---
 
 ## Plan (written 2026-11-26 by the controller; step 0 is to verify it against HEAD)
@@ -93,3 +98,9 @@ Tests on a fixture frontier: a fully gated queue yields unblocking and reservoir
 - Priority order is the only ordering. Do not add deadlines, time-boxes or concurrency caps of your own.
 - Never touch owner approval, delegation or card-approval code paths except where this card names them, and never widen what a model may approve.
 - Record the actual model used in every verification record.
+
+## Progress check (2026-12-07, Opus acceptance decision: NOT YET)
+
+- Delivered so far: PR #349 merge 927d2c2df2ef51236c6220d04a462407c1a08215 (head f1ef567e = lab eda17699): ordered unblocking and reservoir fixtures, uncited refusal, triage hash-checked. The 2 Dec Opus MERGE was a harm-based merge decision, not an approving review; Sol's CHANGES_REQUIRED stands as the review verdict.
+- Unmet done-when criteria: the three-PR cap holds (Sol P1, reproduced live: the cap undercounts and admits more work when a generated card's frontmatter is unreadable).
+- Smallest next step (this is what the next dispatch of this card does): one fix-round PR with failing-first tests: an unreadable inventory makes the cap hold, not admit; idle proposals reach advisor intake (P1-2); the proposal id includes the blocker citation (P2). Then Sol, then Opus. The triage git-ignore follow-up is already done (PR #357).

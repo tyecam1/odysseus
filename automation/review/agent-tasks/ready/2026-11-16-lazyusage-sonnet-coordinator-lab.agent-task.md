@@ -64,6 +64,15 @@ denied_paths:
   - "**/*credential*"
   - "**/*password*"
 result_path: docs/runtime-work-packages/2026-11-16-lazyusage-sonnet-coordinator-lab.md
+verification_evidence:
+  - result: "pass"
+    commit_sha: "844029451bc49e8f15c90be3966f5a79cd6d565e"
+    ref: "lab /tmp/debtsuites-20261207/844029451b.log: 10992 passed, 0 failed; published as PR #364 and merged adab78e26e2c44132a2687fae209c1757576327b after the Opus-named gate tests/test_lazy_usage_reliability.py passed on dev plus this change (106 passed)"
+    verified_by: "controller (claude-opus-5-5), 2026-12-07: full pytest suite on the lab in a throwaway worktree at exactly this commit"
+review_evidence:
+  - verdict: "approve"
+    reviewer_provider: "claude-opus-5-5"
+    ref: "Opus decision 2026-12-07 on PR #364 head b53094cd (tree-identical to lab 844029451bc4): INDEPENDENT REVIEW APPROVE; the test fix patches rt.call_worker, which the stop path calls. GLM-5.3 also APPROVE."
 ---
 
 ## Plan (drafted 2026-11-26 by GLM-5.3, same-family GLM and not a verdict; step 0 is to verify it against HEAD)

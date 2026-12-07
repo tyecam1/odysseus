@@ -42,6 +42,11 @@ inputs:
   - AGENTS.md
   - docs/aoteru-model-host-routing-contract.md
 result_path: docs/runtime-work-packages/2026-11-26-mechanical-verification.md
+verification_evidence:
+  - result: "pass"
+    commit_sha: "73f837ed7a55c6eed46c65802104870e35b5878a"
+    ref: "lab /tmp/debtsuites-20261207/73f837ed7a.log: 11015 passed, 0 failed; published as PR #367"
+    verified_by: "controller (claude-opus-5-5), 2026-12-07: full pytest suite on the lab in a throwaway worktree at exactly this commit"
 ---
 
 ## Plan (written 2026-11-26 by the controller; step 0 is to verify it against HEAD)
