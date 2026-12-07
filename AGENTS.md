@@ -34,6 +34,15 @@ Subscription model version/tier is never a task-controlled variable. Apply
 the newest authenticated model and fail closed rather than fall back. Local
 models retain their separate qualification policy.
 
+## This repository is public: no personal details from private sources (2026-12-07)
+
+Odysseus is a public repository, while `obsidian-PhD` and `misumi` are private. Anything committed or written into a
+PR here, including reports, cards, prompts, fixtures, branch names and PR text, must not carry names, contact details,
+messages or other identifying details of people (supervisors, collaborators, household members, third parties) copied
+from private sources. Use role labels ("a supervisor", "an external respondent"). Links into the private repositories
+are fine, because public readers cannot open them. A cross-repository report that needs such details stays in the
+private repository it describes.
+
 ## Decision authority: one chain for merge, acceptance and closure (operator, 2026-12-02)
 
 This is the single statement of who decides that work in **Odysseus, Misumi and obsidian-PhD** is merged, accepted,
