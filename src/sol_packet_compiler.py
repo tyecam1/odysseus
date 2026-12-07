@@ -91,6 +91,7 @@ class Decision:
     outcome: str                                  # BATCH / SINGLE / NEEDS_PREPARATION / REUSE
     reason: str                                   # stable code
     detail: tuple = ()
+    estimated_net_reuse_tokens: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -442,7 +443,8 @@ def _admit(group: Sequence, policy: Policy, certificates: Iterable,
         deadline = parse_deadline(item.deadline)
         if deadline is not None and deadline - now < needed:
             return _single("wait_not_justified", "deadline_before_dispatch", item.decision_id)
-    return Decision(BATCH, "all_admission_tests_passed", ("policy=" + policy.evidence_version,))
+    return Decision(BATCH, "all_admission_tests_passed", ("policy=" + policy.evidence_version,),
+                    estimated_net_reuse_tokens=net_reuse)
 
 
 def _margin(wait_seconds) -> Optional[timedelta]:

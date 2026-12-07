@@ -2401,9 +2401,15 @@ def _run_prepared_items(task: dict, route: dict, authority: Optional[dict]) -> d
     except (TypeError, ValueError, AttributeError):
         groups = [_packets.Group((), _packets.Decision(_packets.NEEDS_PREPARATION, "invalid_prepared_items"))]
     submitted_ids = [d["decision_id"] for d in raw[:32] if type(d) is dict and type(d.get("decision_id")) is str] if type(raw) is list else []
-    records = [{"packet_id": str(uuid.uuid4()), "item_ids": [i.decision_id for i in g.items] or submitted_ids,
-                "outcome": g.decision.outcome, "reason": g.decision.reason, "detail": g.decision.detail,
-                "policy_evidence_version": getattr(policy, "evidence_version", None)} for g in groups]
+    records = []
+    for group in groups:
+        item_ids = [i.decision_id for i in group.items] or submitted_ids
+        records.append({
+            "packet_id": str(uuid.uuid4()), "item_ids": item_ids, "item_count": len(item_ids),
+            "outcome": group.decision.outcome, "reason": group.decision.reason, "detail": group.decision.detail,
+            "estimated_net_reuse_tokens": group.decision.estimated_net_reuse_tokens,
+            "policy_evidence_version": getattr(policy, "evidence_version", None),
+        })
     code = route.get("escalation_reason") or "insufficient_capability"
     def reason():
         # "|" is escaped so no item text can contain the " |call=" delimiter that readers split on
