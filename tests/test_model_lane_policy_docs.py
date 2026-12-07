@@ -8,7 +8,7 @@ import pytest
 
 DOCS = Path(__file__).resolve().parents[1] / "docs"
 VERSIONED_MODEL = re.compile(
-    r"\b(?:gpt|sol|terra|luna|astra|opus|sonnet|haiku|glm)[ -]+v?\d+(?:[.-]\d+)*\b",
+    r"\b(?:gpt|sol|terra|luna|astra|opus|sonnet|haiku|glm)[ _-]+v?\d+(?:[.-]\d+)*\b",
     re.IGNORECASE,
 )
 STALE_PROVIDER_CLAIM = re.compile(
