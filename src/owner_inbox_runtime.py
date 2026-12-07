@@ -303,6 +303,15 @@ def _model(prompt: str, role: str, timeout: float):
     return result.get("output") if result.get("ok") else None
 
 
+def _checklist_parse(text: str, ids: set) -> tuple:
+    from src import estate_router, owner_checklist
+
+    result = estate_router.execute_claude(owner_checklist.parse_prompt(text, ids), timeout=60.0, role="sonnet")
+    if result.get("ok") and result.get("model_unverified") is False:
+        return result["output"], result["concrete_model"]
+    return None, None
+
+
 def author(candidate: dict):
     return inbox.parse_author(_model(inbox.author_prompt(candidate), "opus", 90.0))
 
@@ -416,7 +425,7 @@ def run_cycle(owner: str) -> str:
         log.warning("advisor approvals failed: %s", type(exc).__name__)
     try:                                            # the owner's daily tick list (no authority; off unless its topic file exists)
         from src import owner_checklist as checklist
-        checklist.run(owner, parse=lambda text, items: _model(checklist.parse_prompt(text, items), "sonnet", 60.0))
+        checklist.run(owner, parse=_checklist_parse)
     except Exception as exc:
         log.warning("owner checklist failed: %s", type(exc).__name__)
     return result

@@ -245,9 +245,10 @@ def load_and_aggregate(*, since: Optional[datetime] = None) -> list[RouteAggrega
     for a caller that only wants a recent window; recency weighting still
     applies within that window."""
     from core.database import RoutingDecision, get_db_session
+    from src.owner_ledger import CHECKLIST_TICK_CLASS
 
     with get_db_session() as db:
-        query = db.query(RoutingDecision)
+        query = db.query(RoutingDecision).filter(RoutingDecision.task_class != CHECKLIST_TICK_CLASS)
         if since is not None:
             query = query.filter(RoutingDecision.created_at >= since)
         rows = query.all()
@@ -347,9 +348,12 @@ def get_decision_by_id(decision_id: str) -> Optional[dict]:
     produces), or None if the id doesn't exist. Read-only — this is a
     lookup, not a second telemetry authority."""
     from core.database import RoutingDecision, get_db_session
+    from src.owner_ledger import CHECKLIST_TICK_CLASS
 
     with get_db_session() as db:
-        row = db.query(RoutingDecision).filter(RoutingDecision.id == decision_id).first()
+        row = db.query(RoutingDecision).filter(
+            RoutingDecision.id == decision_id, RoutingDecision.task_class != CHECKLIST_TICK_CLASS,
+        ).first()
         if row is None:
             return None
         reason = row.escalation_reason

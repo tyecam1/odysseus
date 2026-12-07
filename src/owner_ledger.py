@@ -11,12 +11,14 @@ escalation-minimisation rule with its own guardrails): this module only stores, 
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
 
 TASK_CLASS = "owner_decision"
+CHECKLIST_TICK_CLASS = "checklist_tick"
 KINDS = ("approval", "decline", "defer", "escalate")        # escalate: an advisor found the owner is needed
 ACTORS = ("owner", "advisor")
 DEFAULT_DEFER_DAYS = 7
@@ -31,6 +33,47 @@ _MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,60}\Z")
 
 class LedgerError(ValueError):
     pass
+
+
+def checklist_ticks(db, owner: str, message_id: str, changes: list | None = None, model: str | None = None) -> list:
+    """Read or atomically record the ticks for a broker message.
+
+    An owner-scoped message prefix identifies the whole transaction. Every
+    writer must insert position zero, so even racing interpretations of the
+    same reply cannot commit different sets of items.
+    """
+    from core.database import RoutingDecision
+    from sqlalchemy.exc import IntegrityError
+    from src import estate_router
+
+    digest = hashlib.sha256(json.dumps([owner, message_id]).encode()).hexdigest()
+    prefix = f"checklist-{digest}-"
+    query = db.query(RoutingDecision).filter(
+        RoutingDecision.task_class == CHECKLIST_TICK_CLASS,
+        RoutingDecision.id.startswith(prefix),
+    ).order_by(RoutingDecision.id)
+    existing = query.all()
+    if existing or not changes:
+        return [_data(row) for row in existing]
+    if (model is not None and not (isinstance(model, str) and _MODEL.fullmatch(model)
+                                   and model.startswith("claude-"))):
+        raise LedgerError("checklist parser model must be a concrete Claude model")
+    host = estate_router.current_host_id() or "unknown"
+    for index, change in enumerate(changes):
+        db.add(RoutingDecision(
+            id=f"{prefix}{index:02d}", task_class=CHECKLIST_TICK_CLASS, host_id=host,
+            executor="claude" if model else "deterministic", concrete_model=model,
+            status="complete", escalation_reason=json.dumps(change),
+        ))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        existing = query.all()
+        if not existing:
+            raise
+        return [_data(row) for row in existing]
+    return changes
 
 
 def _now() -> datetime:

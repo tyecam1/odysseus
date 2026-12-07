@@ -783,7 +783,7 @@ def resolve_alias(alias: str, host_id: Optional[str] = None) -> dict:
     return resolved
 
 
-RESERVED_TASK_CLASSES = frozenset({"owner_decision", "lazyusage_learning", "lazyusage_advisor_review"})
+RESERVED_TASK_CLASSES = frozenset({"owner_decision", "checklist_tick", "lazyusage_learning", "lazyusage_advisor_review"})
 
 
 def _record_decision(task: dict, *, host_id, executor, model_alias, concrete_model, status) -> str:
