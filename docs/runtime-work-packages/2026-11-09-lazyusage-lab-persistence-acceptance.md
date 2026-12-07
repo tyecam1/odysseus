@@ -3,7 +3,7 @@ title: Durable lazy usage lab persistence acceptance
 status: draft
 owner: odysseus
 task: 2026-11-09-lazyusage-bounded-persistent-continuation
-updated_at: 2026-11-10
+updated_at: 2026-11-30
 ---
 
 # Durable lazy usage lab persistence acceptance
@@ -372,3 +372,89 @@ migration was added. Existing `owed_reviews` and ledger entries must be retained
 older code does not enforce the new `awaiting_verification` exclusion. Code
 rollback does not make unchecked commits verified. Activation rollback remains
 `POST /api/lazy-usage/stop` with the existing audit/cancellation/lease protections.
+
+## Live acceptance recheck, 2026-11-30
+
+**Acceptance remains open.** The deployed lab is running the reviewed runtime,
+but its queue checkout is three commits behind `dev`. The owning plan's step 0
+requires a matching deployed revision before live acceptance proceeds.
+
+### Deployed revision and authority
+
+- The lab unit `odysseus-aoteru-lab.service` uses the registered checkout on
+  `deploy/dev-20261128` at `b87720ae6fc33c0b4be5c758a99e2bf0c1046884`. The checkout
+  reflog records that revision at 2026-11-28 20:45:33 UTC. The unit journal records
+  process `3356156` starting at 20:45:36 UTC, successful startup, and `/api/health`
+  returning 200 at 20:49:23 UTC. The same process returned 200 for the activation
+  and status requests on November 30.
+- GitHub `dev` was `c324b77708c3dc771a5b2dfa1b756d9a003b70ff` at this check. The
+  comparison shows three later commits and five changed owner queue cards,
+  including three existing cards with new owner approval blocks. The lab and
+  remote runtime files match. The queue difference matters to live selection.
+  [GitHub comparison](https://github.com/tyecam1/odysseus/compare/b87720ae6fc33c0b4be5c758a99e2bf0c1046884...c324b77708c3dc771a5b2dfa1b756d9a003b70ff)
+- GitHub and the deployed commit ancestry confirm #282, #283, and #285–#295
+  merged to `dev` and are present on the lab. #284 remains open and proposes a
+  separate usage-pool queue card. The November 28 Opus review approves the #295
+  verification correction. The owner card records 10,969 passing lab tests on
+  November 26. Those receipts cover the earlier code and test run. Independent
+  V3 adjudication and owner acceptance for a completed live delivery remain due.
+  [PR #284](https://github.com/tyecam1/odysseus/pull/284),
+  [PR #295](https://github.com/tyecam1/odysseus/pull/295),
+  [Independent review receipt](../../automation/review/agent-tasks/review-receipts/REVIEW-opus-4debts-20261128.md)
+- The active registered initializer is `estate-queue-priority-execution@v2`.
+  `aoteru preflight` was attempted and the executable was absent. The bundled
+  client had no configured backend, loopback HTTP was unreachable from this
+  worker, the registered tailnet HTTP and SSH hostname failed DNS resolution,
+  and the systemd control bus returned `Operation not permitted`. The journal
+  and a read-only query of the lab's durable state supplied the observations
+  below. This is the already-admitted owning-task worker, with lease
+  `01561f39-8f8f-4b53-a104-293ba7cfe7f3` bound to the worktree and deploy SHA.
+  Evidence reconciliation uses `nondelegation_reason: final_acceptance`.
+
+### Activation and delivery evidence
+
+- `0e999131-6d31-4eb2-b476-47a1584bdd1a` ended at 2026-11-27 00:09:41 UTC as
+  `budget_exhausted` (`max_repeat_failures`) after three `RepoNotClean` failures.
+  Its terminal checkpoint calls for `fresh_activation`. A retained Codex usage
+  entry lists 2026-11-27 04:38:30 UTC. The plan lists 21:13 GMT, and the actual
+  weekly reset time remains unverified. A successful Codex launch in the
+  November 30 activation began at 13:05:41 UTC and completed at 13:08:00 UTC.
+  That is evidence of capacity for that call. Remaining Codex, Claude, and GLM
+  capacity is unknown. The recent GLM
+  outcome was an advisory success, and the latest recorded Claude provider
+  outcome was `auth_failed`.
+- The registered laptop's `POST /api/lazy-usage/start` returned 200 at
+  2026-11-30 13:01:25 UTC, matching activation
+  `a44c5389-1b0c-4033-b2d0-90ec7154ec27`. The lab selected the owning card for
+  `codex-write` on `hz2-workstation`, with V3 review required, and started
+  execution `28df000f-619b-47c6-873e-d172a3f8f8ff` at 13:08:47 UTC between
+  laptop status requests at 13:06:34 and 13:11:35 UTC. This establishes backend
+  progress between requests. A controlled laptop disconnect and a restart of
+  this activation have yet to be demonstrated.
+- This activation also admitted a write for Odysseus's system-one research
+  decision-layer task (`57b5c0dd-cf38-4759-9b06-58e893104949`, `gpt-6.2-sol`).
+  It exited successfully and released its lease. The recorded verification
+  basis is `nothing_committed`. For the owning card, the current execution was
+  still `running` at the recheck, and its inherited ledger row remained
+  `unverified` with deterministic verification, independent review and owner
+  acceptance owed. The ledger had 33 rows, including 16 `unverified`, one
+  `delivered_pending_acceptance`, and zero shipped. There is no accepted task
+  transition or completed delivery trace for this attempt. This worker did not attempt a second live admission: its lease was still held, and plan step 0 requires a matching queue revision.
+
+### Live evidence and remaining acceptance gates
+
+| Check | Observation and remaining evidence |
+| --- | --- |
+| Client independence and restart | The November 30 dispatch advanced between client requests. The [November 20 live record](2026-11-19-lazyusage-reliability-acceptance.md#live-findings-on-2026-11-20-activation-f4b6f653-first-successful-unattended-writes) records a detached writer surviving a service restart. For a qualifying delivery on the current revision, capture the explicit disconnect, the same run's checkpoint and execution IDs across restart, and pre/post ledger, mutation, tool and paid-call counts. |
+| Protected gate and stale metadata | The live checkpoint skipped the PhD `branch-protection-main` card as `protected_handoff`. It retained the original ledger event at 2026-11-19 20:51:46 UTC with no execution ID. Stale `approval_required` metadata correction on the current revision still needs an event from the owning authority. |
+| Provider isolation and lease fencing | The current run records lab `codex-write` admission and the observed lease. Historical Codex usage parking is recorded, but no same-run event here pairs Sol reviewer quota parking with independent work advancing. Live unqualified GLM write refusal, stale HEAD rejection, and a lease collision rejection still need their own recorded events. |
+| Stop, interruptions and budgets | `0e999131` supplies live repeating-failure exhaustion evidence. The November 30 run showed 4 paid calls and 14 tool calls in its checkpoint. Its stored wall-clock cap is 604,800 seconds, whereas the owning contract specifies a four-hour initial default. An acceptance activation needs explicit matching limits and authoritative child accounting. Live stop, pause/resume, explicit cancellation, empty frontier, process/transport interruption and orphan checks remain to be tied to a controlled acceptance run. |
+| Delivery and closeout | Recheck on a matching deployed queue revision and once the controller has reconciled the active execution and lease. Require a real low-risk WRITE-lane task, current preflight, an exact-head deterministic gate, a qualified independent V3 verdict, the owner's required acceptance and merge/deployment, and the controller's ledger-linked trace. The owning card remains `ready`. |
+
+Checks behind this update: the pinned GitHub comparison (revision delta), read-only database queries of the run, execution and lease records, and `git diff --check` (formatting only). Service start, process and HTTP 200 observations come from the unit journal and checkout reflog (`journalctl -u odysseus-aoteru-lab.service _PID=3356156`, 2026-11-28 20:45-20:50 UTC and 2026-11-30 13:00-13:12 UTC) and are not reproduced here.
+
+Rollback state at observation: the existing activation was still running with
+its lease held. For an authorized activation rollback, use `am lazy stop RUN_ID`
+and verify the terminal state and lease reconciliation. A code rollback would
+use the normal release path and retain the durable ledger and review debt. This
+recheck changed this evidence file only. The controller owns trace recording.
