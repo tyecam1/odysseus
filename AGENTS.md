@@ -40,7 +40,8 @@ Odysseus is a public repository, while `obsidian-PhD` and `misumi` are private. 
 PR here, including reports, cards, prompts, fixtures, branch names and PR text, must not carry names, contact details,
 messages or other identifying details of people (supervisors, collaborators, household members, third parties) copied
 from private sources. Use role labels ("a supervisor", "an external respondent"). Links into the private repositories
-are fine, because public readers cannot open them. A cross-repository report that needs such details stays in the
+are allowed only when the URL and its visible text carry no such details either (branch names, paths and query
+strings count): public readers cannot open the page, but they can read the link. A cross-repository report that needs such details stays in the
 private repository it describes.
 
 ## Decision authority: one chain for merge, acceptance and closure (operator, 2026-12-02)
