@@ -148,25 +148,11 @@ Use lower-cost eligible lanes for scouting and deterministic verification whenev
 
 Use the qualified, lease-gated write route for routine subscription implementation. Codex currently supplies that route, subject to the subscription currency policy. Sonnet is the Aoteru conversational foreman and can perform qualified advisory coordination.
 
-Sol and Opus are candidates for evidence-triggered escalation in their qualified roles. Use the author-family rule below for independent review.
+Sol and Opus are candidates for evidence-triggered escalation in their qualified roles. Independent review follows AGENTS.md “Decision authority”.
 
-## Independent review selection (operator, 2026-11-26)
+## Independent review
 
-Applies to independent code/PR reviews, review passes, ultrareview component
-checks, and repeated review/test feedback across `tyecam1/odysseus`,
-`tyecam1/misumi`, and `tyecam1/obsidian-PhD`. This is the owner's later
-review-selection rule for the named work. A task-specific review or protected
-signoff requirement takes precedence. Implementer selection, verification
-floors, merge permission and canonical PhD evidence authority keep their
-existing governance.
-
-- Route Codex-written work to Claude Opus. Route GLM- or Claude-written
-  work to Codex Sol. Resolve the author's actual family from execution
-  evidence and use a reviewer independent of the work.
-- Use qualified standard GLM for explicitly labelled corroboration and
-  the designated independent reviewer for the verdict. GLM-written work
-  requires a non-GLM verdict. Reserve GLM-Flash for qualified mechanical
-  work outside the review pool.
+Model verdicts for merge, acceptance and closure follow AGENTS.md “Decision authority”: the newest Sol verifies the exact head and the newest Opus decides. Qualified cheaper lanes (Haiku, Terra, standard GLM) may run bounded, labelled sub-checks; GLM-Flash is mechanical only.
 - Run deterministic diff, tests, lint, type/schema and source checks before
   model inference. Narrow review to changed files and new evidence since the
   last accepted review. Reuse still-valid prior findings; do not repeatedly
