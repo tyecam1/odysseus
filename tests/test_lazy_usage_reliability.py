@@ -891,13 +891,16 @@ def test_a_budget_stop_that_cancels_a_write_is_recorded_as_interrupted_not_faile
     run_id = activate(db)
     execution_id = rt.advance(db, run_id)["checkpoint"]["in_flight_execution_id"]
 
-    def cancel_ends_the_writer(host, verb, payload):
-        if verb == "cancel":
-            worker.set_state(payload["execution_id"], "failed", result={"ok": False, "error": "execution cancelled"})
-            worker.executions[payload["execution_id"]]["usage"] = {"paid_calls": 1, "tool_calls": 1}
-            lane._apply_view(payload["execution_id"], worker._view(payload["execution_id"]))   # as the real worker reports it
+    def cancel_ends_the_writer(host, verb, payload, *, deadline_s):
+        if verb == "status":
+            return worker.call(host, verb, payload, deadline_s=deadline_s)
+        assert host == LAB and verb == "cancel" and payload["execution_id"] == execution_id
+        worker.set_state(execution_id, "failed", result={"ok": False, "error": "execution cancelled"})
+        worker.executions[execution_id]["usage"] = {"paid_calls": 1, "tool_calls": 1}
+        lane._apply_view(execution_id, worker._view(execution_id))
+        return {"result": {"killed": True}}
 
-    worker.on_call = cancel_ends_the_writer
+    monkeypatch.setattr(rt, "call_worker", cancel_ends_the_writer)
     row = db.get(LazyUsageRun, run_id)
     row.counters = {**row.counters, "tool_calls": rt.CEILINGS["max_tool_calls"] + 1}      # budget exhausted in flight
     db.commit()
@@ -976,6 +979,7 @@ def test_a_verification_record_that_does_not_attest_this_commit_keeps_the_debt(d
 def test_a_real_failure_that_coincides_with_a_pending_stop_is_still_a_failure(db, queue, monkeypatch):
     """Review (GLM-5.3): `interrupted` must not hide a deterministic failure from the repeat guard."""
     ref, worker = write_card(queue, monkeypatch)
+    monkeypatch.setattr(rt, "call_worker", worker.call)
     run_id = activate(db)
     execution_id = rt.advance(db, run_id)["checkpoint"]["in_flight_execution_id"]
     worker.set_state(execution_id, "failed", result={"ok": False, "error": "codex crashed: segmentation fault"})
