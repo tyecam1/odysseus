@@ -21,7 +21,7 @@ from sqlalchemy.exc import IntegrityError
 
 from core.database import EstateExecution, LazyUsageRun, ParkLease, utcnow_naive
 from scripts import agentic_portfolio as portfolio
-from src import estate_router, estate_write_lane, park_lease_ops
+from src import estate_router, estate_write_lane, park_lease_ops, zotero_snapshot
 from src.delegation_preflight import delegation_preflight
 from src import lazy_usage_coordinator as coordinator
 from src.estate_worker_client import WorkerTransportError, call_worker
@@ -654,8 +654,8 @@ def _static_blocker(kind, meta, write):
         return "non_executable_container"
     if meta.get("blocked_by") or meta.get("protected_gate"):
         return "protected_gate"
-    if meta.get("requires_zotero") is True:
-        # No estate host declares a Zotero capability, so no lane can honour it.
+    if meta.get("requires_zotero") is True or meta.get("requires_zotero_write") is True:
+        # The legacy field retains its original write gate irrespective of host capability.
         return "requires_zotero_unavailable"
     if write and not _deliverable_surface(meta):
         return "no_deliverable_surface"
@@ -703,7 +703,7 @@ def _capability_blocker(meta, host_id, qualified):
         if target.get("id") != host_id:
             return "execution_host_not_selected"
     declared = _host_capabilities(host_id)
-    for need, capability in (("requires_web", "web"), ("requires_mcp", "mcp"), ("requires_zotero", "zotero")):
+    for need, capability in (("requires_web", "web"), ("requires_mcp", "mcp")):
         if meta.get(need) is True and capability not in declared:
             return f"{need}_unavailable"
     if meta.get("requires_local_model") is True and "local" not in qualified:
@@ -856,6 +856,19 @@ def _assess(frontier, run, record):
                     return {**verdict, "blocker": "provider_unavailable"}
             else:
                 return {**verdict, "blocker": "provider_unavailable"}
+    if kind != "reconnaissance" and meta.get("requires_zotero_read") is True:
+        # A local manifest is evidence only for the host that can read it.
+        if host != estate_router.current_host_id():
+            return {**verdict, "blocker": "zotero_snapshot_missing"}
+        try:
+            snapshot = zotero_snapshot.current_snapshot()
+        except zotero_snapshot.SnapshotUnavailable as exc:
+            return {**verdict, "blocker": exc.reason}
+        provenance = snapshot.provenance()
+        task = {**task, "zotero_snapshot": provenance, "objective": task["objective"] + (
+            "\nRead Zotero only from this pinned snapshot directory: " + json.dumps(str(snapshot.directory))
+            + ". Use library.json or library.bib, or open zotero.sqlite through a SQLite mode=ro URI."
+            + " Record this Zotero snapshot provenance in every consuming output: " + json.dumps(provenance) + ".")}
     return {**verdict, "ok": True, "task": task, "write": write, "host": host, "provider": provider}
 
 
@@ -960,6 +973,9 @@ def _ledger_put(run, task_ref, revision, kind, outcome, execution_id=None):
     ledger = dict(run.checkpoint.get("ledger") or {})
     ledger[task_ref] = {"revision": revision, "kind": kind, "outcome": outcome,
                         "execution_id": execution_id, "at": utcnow_naive().isoformat()}
+    provenance = run.checkpoint.get("dispatch_zotero_snapshot")
+    if execution_id and provenance:
+        ledger[task_ref]["zotero_snapshot"] = provenance
     if len(ledger) > LEDGER_MAX:
         for ref in sorted(ledger, key=lambda r: ledger[r].get("at") or "")[:len(ledger) - LEDGER_MAX]:
             del ledger[ref]
@@ -1780,6 +1796,7 @@ def advance(db, run_id):
               task_ref=record["ref"], repo_id=record["repo_id"],
               task_revision=revision, task_kind=kind,
               dispatch_provider=provider, dispatch_write=write, write_scope=scope,
+              dispatch_zotero_snapshot=task.get("zotero_snapshot"),
               task_title=str(meta.get("title") or "")[:60],
               dispatch_approval_scope=approval_scope(meta) if kind == "reconnaissance" else None,
               dispatch_review_required=_review_required(meta),
@@ -1882,6 +1899,8 @@ def advance(db, run_id):
         task["_activation_deadline"] = (run.started_at.replace(tzinfo=timezone.utc) +
                                         timedelta(seconds=run.budgets["max_seconds"])).isoformat()
         result = estate_router.run_task(task)
+        if task.get("zotero_snapshot"):
+            result = {**result, "zotero_snapshot": task["zotero_snapshot"]}
         if _reported_usage(result) is None:
             # run_task is ONE synchronous advisory dispatch: it cannot restart or spawn a
             # second dispatch, so the dispatch total is what this loop charged before
