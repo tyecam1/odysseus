@@ -127,3 +127,19 @@ async def test_scheduler_refreshes_only_when_configured_and_due(zotero_source, t
     assert await initial == zotero_snapshot.current_snapshot(root)
     scheduler._run_zotero_snapshot_if_due()
     assert scheduler._zotero_snapshot_task is initial
+
+
+def test_prune_removes_old_snapshots_only(zotero_source, tmp_path):
+    root = tmp_path / "snapshots"
+    root.mkdir()
+    stale = root / ("20200101T000000000000Z-" + "0" * 32)
+    stale.mkdir()
+    (stale / "library.json").write_bytes(b"stale")
+    (stale / "library.json").chmod(0o400)
+    stale.chmod(0o500)
+    (root / "unrelated").mkdir()
+    first = zotero_snapshot.build_snapshot(zotero_source, root).directory
+    second = zotero_snapshot.build_snapshot(zotero_source, root).directory
+    assert not stale.exists()
+    assert (root / "unrelated").exists()
+    assert {p.name for p in root.iterdir()} == {first.name, second.name, "unrelated"}

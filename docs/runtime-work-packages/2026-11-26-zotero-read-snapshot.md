@@ -37,7 +37,7 @@ For an authoritative database directly reachable from the lab, set
 `ODYSSEUS_ZOTERO_SOURCE_DB` to its absolute path in the deployed service
 environment. When enabled, the existing in-process task scheduler refreshes
 at startup and every 24 hours. A failed backup leaves prior snapshots
-available through their configured age limit.
+available through their configured age limit. Each successful publish removes snapshot directories older than seven days.
 
 ## Protected handoff
 
@@ -106,5 +106,4 @@ The independent gate is `V3_INDEPENDENT_MODEL_ADJUDICATION`. Sol shares the
 implementer's OpenAI family. Estate preflight rejected GLM-Flash as
 unqualified on `hz2-workstation` and recommended the existing read-only GLM
 lane. The sandbox could not reach the registered backend and had no
-configured estate client for dispatch. Independent review and PR, merge,
-deployed refresh and live acceptance remain pending.
+configured estate client for dispatch. At the end of the lab run (29 November), independent review, PR publication, merge, deployed refresh and live acceptance were pending.

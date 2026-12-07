@@ -23,6 +23,7 @@ EXPORTS = ("library.json", "library.bib")
 DEFAULT_MAX_AGE_HOURS = 48
 REFRESH_INTERVAL_SECONDS = 24 * 60 * 60
 _SNAPSHOT_NAME = re.compile(r"\d{8}T\d{12}Z-[a-f0-9]{32}")
+RETAIN_DAYS = 7
 
 
 class SnapshotUnavailable(ValueError):
@@ -167,6 +168,20 @@ def _bib_entry(item: dict) -> str:
     return "\n".join(lines)
 
 
+def _prune(root: Path, keep: str, now: datetime) -> None:
+    """Remove snapshot directories older than RETAIN_DAYS; never touch the just-published one."""
+    for path in root.iterdir():
+        if path.name == keep or path.is_symlink() or not _SNAPSHOT_NAME.fullmatch(path.name):
+            continue
+        created = datetime.strptime(path.name[:22], "%Y%m%dT%H%M%S%fZ").replace(tzinfo=timezone.utc)
+        if now - created >= timedelta(days=RETAIN_DAYS):
+            try:
+                path.chmod(0o700)
+                shutil.rmtree(path)
+            except OSError:
+                continue
+
+
 def _check_backup(status: int, remaining: int, total: int) -> None:
     if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
         raise sqlite3.OperationalError("Zotero database is locked")
@@ -201,6 +216,10 @@ def build_snapshot(source: Path, root: Path | None = None) -> Snapshot:
         if directory.exists():
             directory.chmod(0o700)
             shutil.rmtree(directory)
+    try:
+        _prune(root, snapshot.directory.name, snapshot.created_at)
+    except OSError:
+        pass
     return snapshot
 
 
