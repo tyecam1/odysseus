@@ -366,3 +366,43 @@ def test_runtime_path_posts_and_ticks_with_attested_parser(w, tmp_path, monkeypa
     assert len(w.sent) == 2
     assert w.ticks("ownerreply")[0]["item"] == hashlib.sha256(b"a").hexdigest()
     assert ledger.listing(w.db, "operator") == []
+
+
+def test_replies_beyond_the_cycle_cap_are_ticked_before_the_list_rolls_over(w, monkeypatch):
+    monkeypatch.setattr(cl, "SHOW_NEW", 6)
+    w.items = [{"key": f"k{n}", "text": f"Read chapter {n}"} for n in range(1, 7)]
+    w.ready()
+    for n in range(1, 7):
+        w.say(f"done {n}", at=T0 + 30 + n)
+    assert w.run(NEXT_DAY) == "tick,tick,tick,tick,tick"          # the sixth waits and the list does not roll over yet
+    assert w.saved()["day"] == "2026-11-26"
+    assert w.run(NEXT_DAY + 60) == "tick,daily"
+    assert all(len(w.ticks(f"m{n}")) == 1 for n in range(6))
+
+
+def test_an_unconfirmed_list_suspends_ticks_for_the_day_and_carries_over(w):
+    send = w.send
+
+    def timeout(*args):
+        raise TimeoutError
+
+    w.send = timeout
+    assert w.run() == "daily"
+    w.send = send
+    assert w.saved()["unconfirmed"] == "2026-11-26"
+    w.say("done 1")
+    assert w.run(T0 + 60) == "unconfirmed"
+    assert w.ticks("m0") == []                                    # no ledger row for a reply to a list that may not have arrived
+    assert w.sent == [("PhD checklist reply", cl._UNCONFIRMED, URL)]
+    assert all(item["state"] == "open" for item in w.saved()["items"])
+    assert w.run(NEXT_DAY) == "daily"
+    assert w.sent[-1][1].splitlines()[0] == "[ ] 1 Draft figures"
+
+
+def test_quoted_frontmatter_values_keep_their_hash(tmp_path):
+    vault = tmp_path / "vault" / "10-inbox"
+    vault.mkdir(parents=True)
+    (vault / "q.md").write_text(
+        '---\nartifact_type: work-item\nstatus: active\ntitle: "Review figure #2" # note\n---\n# q\n**Next:** Check it.\n')
+    (entry,) = cl.vault_source(str(vault.parent), today=date(2026, 11, 26))(set())
+    assert entry["text"] == "Review figure #2: Check it."
