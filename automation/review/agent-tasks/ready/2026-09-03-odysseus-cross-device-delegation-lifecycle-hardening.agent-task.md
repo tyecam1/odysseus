@@ -25,6 +25,7 @@ requires_web: false
 verification_route: V2_HUMAN_VERIFIED
 risk_level: high
 approval_required: true
+approval: {status: "approved", approved_by: "Tye", approved_at: "2026-11-29T12:17:39+00:00", scope_sha256: "e106e15ae4b54e726e43bb80d081d5eb82c58f96f91adad5eb7326ebf7c88cb3"}
 source_traceability_required: true
 repo: tyecam1/odysseus
 branch: ""

@@ -86,17 +86,13 @@ def advisor_floor(meta: dict) -> bool:
 
 
 def card_facts(meta: dict, body: str = "") -> dict:
-    """What the owner is shown as the decision's identity, built by code from the card itself (never from model text), and
-    a fingerprint of everything the owner's approval would implicitly cover: any change to it makes the package stale."""
-    import hashlib
-    import json
+    """Build the displayed identity and use the canonical dispatch revision."""
+    from src.lazy_usage_runtime import card_revision
+
     risk = inbox.plain(meta.get("risk_level") or "unrated", 12)
     title = inbox._clip(inbox.plain(meta.get("title") or "", 300), 64)
-    keys = ("title", "notes", "task_type", "execution_mode", "risk_level", "executor", "priority", "allowed_paths",
-            "denied_paths", "outputs", "result_path", "execution_host", "requires_web", "requires_mcp")
-    fp = hashlib.sha256(json.dumps({**{k: meta.get(k) for k in keys}, "body": hashlib.sha256(str(body or "").encode()).hexdigest()},
-                                   sort_keys=True, default=str).encode()).hexdigest()
-    return {"card_line": f"{title}, {risk} risk"[:90], "fp": fp, "title": inbox.plain(meta.get("title") or "", 90)}
+    return {"card_line": f"{title}, {risk} risk"[:90], "fp": card_revision(meta, body),
+            "title": inbox.plain(meta.get("title") or "", 90)}
 
 
 def _patient(debt: dict) -> bool:
@@ -175,7 +171,7 @@ def _scan(owner: str):
         # protected paths), an escalated card, and EVERY card while delegation or the advisor worker is not in force.
         out.append({"kind": "approval", "task_ref": ref, "task_id": task_id, "scope": scope, "gate": "owner_approval",
                     "priority": str(meta.get("priority") or ""), "opened_at": str(debt.get("opened_at") or ""),
-                    **card_facts(meta, body), "context": rt.decision_context(debt, frontier)})
+                    **card_facts(meta, body), "context": rt.decision_context(debt, frontier, card=(meta, body))})
     if _advisor_on() and floor_waiting and not deleg_decided:
         out.append({"kind": "delegation", "task_ref": "policy:advisor-approvals", "task_id": inbox.DELEGATION_TASK_ID,
                     "scope": inbox.DELEGATION_SCOPE, "priority": "critical", "opened_at": "", "title": "advisor approvals",
@@ -338,23 +334,29 @@ def apply_factory(owner: str):
             kinds = {"approve": "approval", "decline": "decline", "defer": "defer"}
             if op not in kinds or (op == "approve" and do.get("confirmed") is not True):
                 return None, "error"                      # an approval is only ever written from a confirmed echo
-            if op == "approve":
-                if item["kind"] == "delegation":
-                    if item.get("task_id") != inbox.DELEGATION_TASK_ID or item.get("scope") != inbox.DELEGATION_SCOPE:
-                        return None, "error"
-                else:
-                    # Fresh, uncached facts at the moment of confirmation: the gate must still be owed, and the card must
-                    # still be exactly what the owner was shown (its scope digest AND its fingerprint).
-                    still_owed = any(d.get("gate") == "owner_approval" and d.get("task_ref") == item["task_ref"]
-                                     for d in rt.all_owed_reviews(db, owner))
-                    try:
-                        meta, body = rt._contract(_frontier(), {"ref": item["task_ref"]})
-                    except Exception:
-                        meta, body = None, ""
-                    if (not still_owed or not meta or rt.approval_scope(meta) != item["scope"] or card_facts(meta, body)["fp"] != item.get("fp")
-                            or str(meta.get("task_id")) != item["task_id"]):
-                        _cache["value"] = None
-                        return "That changed since I sent it. I will ask again if it still needs you.", "stale"
+            if item["kind"] == "delegation":
+                if (item.get("task_ref") != "policy:advisor-approvals" or item.get("task_id") != inbox.DELEGATION_TASK_ID
+                        or item.get("scope") != inbox.DELEGATION_SCOPE):
+                    return None, "error"
+            else:
+                # The ledger can already hold the outcome if the inbox stopped
+                # after committing it and before saving the processed message.
+                key = (item["task_ref"].split(":", 1)[0], item["task_id"], item["scope"])
+                if key in (ledger.approved_scopes(db, owner) | ledger.held_scopes(db, owner)):
+                    _cache["value"] = None
+                    return "That is no longer waiting.", "stale"
+                # Check the live owner debt and the revision for every disposition.
+                # A stale decline or defer can otherwise suppress a changed card.
+                still_owed = any(d.get("gate") == "owner_approval" and d.get("task_ref") == item["task_ref"]
+                                 for d in rt.all_owed_reviews(db, owner))
+                try:
+                    meta, body = rt._contract(_frontier(), {"ref": item["task_ref"]})
+                except Exception:
+                    meta, body = None, ""
+                if (not still_owed or not meta or rt.approval_scope(meta) != item["scope"] or card_facts(meta, body)["fp"] != item.get("fp")
+                        or str(meta.get("task_id")) != item["task_id"]):
+                    _cache["value"] = None
+                    return "That changed since I sent it. I will ask again if it still needs you.", "stale"
             ledger.record(db, owner=owner, kind=kinds[op], task_ref=item["task_ref"], task_id=item["task_id"],
                           scope_sha256=item["scope"], actor="owner", via="phone-reply", reply_digest=digest,
                           rationale="owner reply on the phone")
@@ -377,6 +379,7 @@ def digest_facts_factory(owner: str):
     def facts() -> dict:
         from datetime import datetime, timezone
         from core.database import LazyUsageRun, SessionLocal
+        from src import lazy_usage_development as development
         from src import lazy_usage_runtime as rt
         from src import owner_decisions as od
         db = SessionLocal()
@@ -392,7 +395,11 @@ def digest_facts_factory(owner: str):
                 line = f"Last run {run.state.replace('_', ' ')}."
             decided = sum(1 for d in ledger.active(db, owner) if d.get("actor") == "advisor" and d.get("kind") == "approval"
                           and (ledger._stamp(d.get("created")) or cutoff) >= cutoff)
-            return {"owner_load": load, "advisor_decided": decided, "acceptances": acceptances, "run": line}
+            week = (cutoff - timedelta(days=6)).replace(tzinfo=None)
+            recent = db.query(LazyUsageRun.checkpoint).filter(LazyUsageRun.created_by == owner,
+                                                              LazyUsageRun.updated_at >= week)
+            return {"owner_load": load, "advisor_decided": decided, "acceptances": acceptances, "run": line,
+                    "weekly_development": development.weekly_items((cp for (cp,) in recent), week)}
         finally:
             db.close()
     return facts

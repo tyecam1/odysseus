@@ -40,7 +40,7 @@ VERBS = ("approve", "no", "later")
 
 
 def pending(state: dict, now_ts: float) -> list:
-    return [e for e in state["log"] if not e.get("reviewed") and e["out"] in REVIEW_OUTS and now_ts - e["t"] >= MIN_AGE_SECONDS
+    return [e for e in state["log"] if not e.get("reviewed") and e.get("format_ack") and e["out"] in REVIEW_OUTS and now_ts - e["t"] >= MIN_AGE_SECONDS
             and e.get("tries", 0) < MAX_TRIES][:MAX_PER_REVIEW]
 
 
@@ -132,7 +132,7 @@ def _clarify(entry: dict, decisions: list, open_items: list) -> str:
 def _superseded(state: dict, now_ts: float) -> list:
     """Unhandled entries that are certainly settled: the owner has since applied a decision on the same topic AND nothing is left
     open there, so no request could still be the one the unhandled message was about."""
-    return [e for e in state["log"] if not e.get("reviewed") and e["out"] in REVIEW_OUTS and now_ts - e["t"] >= MIN_AGE_SECONDS
+    return [e for e in state["log"] if not e.get("reviewed") and e.get("format_ack") and e["out"] in REVIEW_OUTS and now_ts - e["t"] >= MIN_AGE_SECONDS
             and not _open_items(state, e.get("topic", ""))
             and any(x["t"] > e["t"] and x.get("topic") == e.get("topic") and str(x["out"]).startswith("applied") for x in state["log"])]
 
@@ -146,11 +146,47 @@ def _purge(state: dict, entry: dict, now_ts: float) -> None:
     state["loose"] = [e for e in state["loose"] if e["msg"] not in handled]
 
 
+def _ack_old_formats(state: dict, channel: dict, send_fn: Callable, now_ts: float, evidence_path: Path) -> tuple[list, int]:
+    """Acknowledge ambiguous historical replies without ever re-interpreting them as decisions."""
+    known_topics = {channel["url"], *(channel.get("routes") or {}).values()}
+    echo = state.get("echo") or {}
+    echo_item = state["items"].get(echo.get("item"), {})
+    held_topic = (echo_item.get("topic") or channel["url"]) if echo.get("armed_at") is not None and now_ts < echo["expires"] else None
+    pub = channel.setdefault("_published", [])
+    done, posts = [], 0
+    for entry in state["log"]:
+        if posts >= MAX_POSTS_PER_REVIEW:
+            break
+        if (entry.get("reviewed") or entry.get("format_ack") or entry["out"] not in REVIEW_OUTS
+                or now_ts - entry["t"] < MIN_AGE_SECONDS):
+            continue
+        topic = entry.get("topic")
+        if (topic and topic not in known_topics) or (topic or channel["url"]) == held_topic:
+            continue
+        reply_ch = {**channel, "url": topic} if topic else channel
+        before = len(pub)
+        posts += 1
+        if not inbox._say(reply_ch, send_fn, state, now_ts, f"Please reply again for any request still waiting. {inbox.reply_formats()}"):
+            continue
+        entry["format_ack"] = True
+        ack = pub[-1] if len(pub) > before else None
+        inbox._evidence(evidence_path, {"id": entry["id"], "topic": topic or "", "t": now_ts,
+                                       "out": "acknowledged:formats", "ack": ack, "format_ack": True})
+        if inbox.structured_reply(inbox.zero_as_o(entry["text"])) and entry["out"] not in ("failed", "error"):
+            entry["reviewed"] = True
+            _purge(state, entry, now_ts)
+        done.append((entry["id"], "formats"))
+    return done, posts
+
+
 def review_cycle(state: dict, channel: dict, send_fn: Callable, now_ts: float, ask: Callable, requests_path: Path) -> Optional[list]:
     """One review pass over the unreviewed log entries. Returns None when there was nothing to review (no model call was made),
     otherwise what was done. Unreadable model output changes nothing."""
     if os.environ.get(KILL_SWITCH, "1") == "0":
         return None
+    done, posts = _ack_old_formats(state, channel, send_fn, now_ts, requests_path.with_name("owner_messages.jsonl"))
+    if posts >= MAX_POSTS_PER_REVIEW:
+        return done
     for entry in _superseded(state, now_ts):                        # the owner has since settled it: no question, just tidy up
         entry["reviewed"] = True
         _purge(state, entry, now_ts)
@@ -160,14 +196,13 @@ def review_cycle(state: dict, channel: dict, send_fn: Callable, now_ts: float, a
             log.warning("owner topic review gave up on message %s after %d tries; its text is in owner_messages.jsonl", entry["id"], MAX_TRIES)
     entries = pending(state, now_ts)
     if not entries:
-        return None
+        return done if posts else None
     parsed = parse_review(ask(review_prompt(entries, state)), entries, state)
     if parsed is None:
         for entry in entries:
             entry["tries"] = entry.get("tries", 0) + 1
-        return []
+        return done
     pub = channel.setdefault("_published", [])
-    done, posts = [], 0
     for entry in entries:
         data = parsed.get(entry["id"])
         if data is None:                                    # a message the model skipped is never treated as handled

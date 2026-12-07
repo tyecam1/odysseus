@@ -25,6 +25,7 @@ requires_web: true
 verification_route: V2_HUMAN_VERIFIED
 risk_level: high
 approval_required: true
+approval: {status: "approved", approved_by: "Tye", approved_at: "2026-11-29T12:17:39+00:00", scope_sha256: "d292d0d1bc88e1dcfb3f27c49faa52b1eb454ec77577c833fcde86c09e5cc493"}
 source_traceability_required: true
 repo: tyecam1/odysseus
 branch: claude/brave-chatgpt-query-20261019
