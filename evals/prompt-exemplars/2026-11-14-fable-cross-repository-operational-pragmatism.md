@@ -20,7 +20,7 @@ Combines causal throughput optimisation with an explicit anti-sprawl bias: measu
 
 - Target accepted outcomes per scarce allowance and operator intervention, not misleading raw token-count optimisation.
 - Separate cheap evidence collection from premium cross-repository arbitration and low-cost implementation.
-- Require one real end-to-end trace, small reversible PRs, and measured before/after verification.
+- Require at least two real tasks traced end to end, each with acceptance evidence, small reversible PRs, and measured before/after verification.
 - Treat not building, retiring or simplifying a feature as potentially better than integration.
 
 ## Assumptions and limitations
