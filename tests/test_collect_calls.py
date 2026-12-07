@@ -42,7 +42,7 @@ def test_completed_calls_and_unchanged_head_repeats_are_counted_separately(tmp_p
     (row,) = module.summarise(module.load(db))
     assert row["calls"] == 4 and row["distinct_heads"] == 2
     assert row["unchanged_head_repeats"] == 2                    # e1->e2 and e2->e3 share a head
-    assert row["succeeded"] == 3 and row["unchanged_head_repeats_among_succeeded"] == 1   # failed e2 is not a completed review
+    assert row["succeeded"] == 2 and row["launched"] == 1 and row["unchanged_head_repeats_among_succeeded"] == 1   # failed e2 is not a completed review; the launched call is reported separately
 
 
 def test_refusals_reuse_malformed_and_untagged_records_are_handled(tmp_path):
@@ -62,7 +62,7 @@ def test_refusals_reuse_malformed_and_untagged_records_are_handled(tmp_path):
     assert rows[None]["calls"] == 1
 
 
-def test_the_database_is_opened_read_only(tmp_path):
+def test_the_database_is_opened_read_only(tmp_path, monkeypatch):
     db = database(tmp_path, [("d1", record(subject="s", head_sha=HEAD_A, launched=True))])
     module = collector()
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
@@ -72,4 +72,13 @@ def test_the_database_is_opened_read_only(tmp_path):
     except sqlite3.OperationalError:
         raised = True
     assert raised                                                  # the mode the collector uses cannot write
+    opened = []
+    real_connect = sqlite3.connect
+
+    def spy(target, *args, **kwargs):
+        opened.append(target)
+        return real_connect(target, *args, **kwargs)
+
+    monkeypatch.setattr(module.sqlite3, "connect", spy)
     assert len(module.load(db)) == 1                               # and the collector leaves the data untouched
+    assert opened and all(target.endswith("?mode=ro") for target in opened)    # the collector itself opens with mode=ro
