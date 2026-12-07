@@ -439,8 +439,7 @@ requires a matching deployed revision before live acceptance proceeds.
   `unverified` with deterministic verification, independent review and owner
   acceptance owed. The ledger had 33 rows, including 16 `unverified`, one
   `delivered_pending_acceptance`, and zero shipped. There is no accepted task
-  transition or completed delivery trace for this attempt. The active lease
-  and queue revision mismatch prevent a second live admission from this worker.
+  transition or completed delivery trace for this attempt. This worker did not attempt a second live admission: its lease was still held, and plan step 0 requires a matching queue revision.
 
 ### Live evidence and remaining acceptance gates
 
@@ -452,8 +451,7 @@ requires a matching deployed revision before live acceptance proceeds.
 | Stop, interruptions and budgets | `0e999131` supplies live repeating-failure exhaustion evidence. The November 30 run showed 4 paid calls and 14 tool calls in its checkpoint. Its stored wall-clock cap is 604,800 seconds, whereas the owning contract specifies a four-hour initial default. An acceptance activation needs explicit matching limits and authoritative child accounting. Live stop, pause/resume, explicit cancellation, empty frontier, process/transport interruption and orphan checks remain to be tied to a controlled acceptance run. |
 | Delivery and closeout | Recheck on a matching deployed queue revision and once the controller has reconciled the active execution and lease. Require a real low-risk WRITE-lane task, current preflight, an exact-head deterministic gate, a qualified independent V3 verdict, the owner's required acceptance and merge/deployment, and the controller's ledger-linked trace. The owning card remains `ready`. |
 
-The pinned GitHub comparison, read-only database assertions for the run and
-lease records, and `git diff --check` verified this evidence update.
+Checks behind this update: the pinned GitHub comparison (revision delta), read-only database queries of the run, execution and lease records, and `git diff --check` (formatting only). Service start, process and HTTP 200 observations come from the unit journal and checkout reflog (`journalctl -u odysseus-aoteru-lab.service _PID=3356156`, 2026-11-28 20:45-20:50 UTC and 2026-11-30 13:00-13:12 UTC) and are not reproduced here.
 
 Rollback state at observation: the existing activation was still running with
 its lease held. For an authorized activation rollback, use `am lazy stop RUN_ID`
