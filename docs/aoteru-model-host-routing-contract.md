@@ -349,8 +349,11 @@ compiler plans with zero wait. Batching is inert until a calibrated, versioned
 are supplied by a trusted Python caller (`packet_authority`), never by the HTTP
 envelope. Otherwise items run singly or require preparation. The router persists
 the namespaced `sol_packet` JSON suffix on the existing escalation reason before
-dispatch and retains it through terminal updates. Parsed verdicts are advisory:
-independent verification remains pending and acceptance remains blocked.
+dispatch and retains it through terminal updates. Group records include the
+count of recorded item IDs and, for admitted batches, the estimated net reuse
+in tokens after wrapper overhead. The estimate describes admission even if
+dispatch subsequently fails. Parsed verdicts are advisory. Independent
+verification remains pending and acceptance remains blocked.
 
 Advisory call telemetry (first slice) uses a final ` |call=` JSON suffix in
 `routing_decisions.escalation_reason`, retaining the reason prefix and other

@@ -1,8 +1,82 @@
-Model used: Codex, GPT-6-based; exact runtime model identifier is not exposed to this session.
+2026-11-02 audit model: Codex, GPT-6-based. The exact runtime model identifier was unavailable to that session.
 
 STATUS: packet 1 of N. Diff-level review by gpt-6.1-sol (read-only, 2026-11-02): APPROVE. Not verified by that review: transcript contents and hashes, token totals, database records, source attachment claims. The parent task still owes the replay, quality-regression and size-stress criteria.
 
 # Sol packet efficiency: evidence audit and admission contract
+
+## 2026-12-07 acceptance evidence
+
+The `estate-queue-priority-execution@v2` run was admitted at
+`93f8d150500adf576555d54aea43f4bd8315df95`, which matched the local
+`origin/dev` ref and the registered lab checkout. The lab database records a
+running execution for this exact task and worktree with an active repo write
+lease. The owner card's approval matches the current scope digest. Local
+preflight attempts encountered a missing `aoteru` executable and an
+unconfigured checkout CLI. The registered SSH target and checkout variables
+were absent, and the sandbox denied IP socket creation. This work used the
+already admitted execution. `nondelegation_reason: other` applies to the
+deterministic checks retained on this worker because nested estate transport
+was unavailable. Remaining subscription capacity was unknown for Codex,
+Claude and GLM. The recorded provider admission states do not measure quota.
+
+### Lab call attribution
+
+Read-only query of the registered lab database, using `routing_decisions`
+through 2026-12-07 13:00 UTC (exclusive). Count distinct `launch_id` from the
+final ` |call=` JSON suffix on rows with `launched=true` and an attested
+`concrete_model` ending in `-sol`. Check both `subject` and `head_sha` on the
+same launch, count non-null `context_tokens` and `paid_tokens`, and take the
+range of `latency_ms`. The full scan found zero ` | sol_packet=` rows in this
+database. Direct CLI activity and unidentified models are outside the launch
+denominator.
+
+| UTC start | Identified Sol launches | Same-row subject and head | Context or paid token observations | Routing latency range |
+| --- | ---: | ---: | ---: | ---: |
+| 2026-11-06 | 16 | 1 | 0 | 5.212–179.392 s |
+| 2026-11-29 | 2 | 0 | 0 | 103.916–111.162 s |
+
+The two recent model-attested launches were repository reconnaissance. Five
+other recent launch records had the generic `codex-cli` identifier and no
+attested Sol model. The single subject/head join in the longer window is
+insufficient to form an eligible pair. The lab and laptop samples leave
+avoidable calls per session, accepted decisions per call/token, downstream
+corrections, missed defects and quota consumption unmeasured.
+[Laptop baseline](2026-11-04-sol-fragmentation-baseline.md) ·
+[Classification audit](2026-11-06-sol-call-classification.md)
+
+### Implementation and remaining acceptance gates
+
+- #214 and #220 already implemented the vocabulary, deterministic admission,
+  single-copy shared context, individual result parsing, independence vetoes
+  and recorded routing reasons. The compiler's unchanged-request reuse rule
+  is exercised at unit level. Advisory routing still needs prior-outcome
+  integration to suppress repeat calls on the normal path.
+- This worktree adds the recorded item count and compiler-estimated net context
+  reuse to each group in the existing routing record. The reuse figure is an
+  admission estimate under the named policy version. It cannot serve as
+  measured token savings, and parsed per-item results still need independent
+  acceptance and correction evidence.
+- The trusted Python advisory entry point can consume prepared items. A
+  production preparation source, calibrated policy and usage-reset harvest
+  consumer remain open. The stress fixture measures deterministic resource
+  use. A decision-quality operating region still needs paired replay.
+  [Stress fixture](2026-11-06-sol-packet-size-stress.md)
+- Recheck when review callers supply the exact subject/head with retained
+  evidence snapshots and independent outcome labels. A replay budget or
+  provider access beyond the current dispatch is a protected handoff for the
+  estate controller and owner as applicable. The replay design still awaits
+  ratification. [Replay protocol](2026-11-06-sol-packet-calibration-and-replay-protocol.md)
+- The worktree passed 471 compiler, packet routing, call telemetry, estate
+  routing, preflight and routing-evaluator tests with a scratch SQLite
+  database. The published fixture kept all 4,000 independence-required items
+  separate. The approval scope check and `git diff --check` passed. Canonical
+  card lint was unavailable because the installed Python lacks
+  `PurePosixPath.full_match`, which the linter requires.
+- Promotion remains open pending the owning task's acceptance evidence,
+  exact-head checks, the card's `V2_HUMAN_VERIFIED` route, and the governing
+  Sol/Opus, merge and deployment chain.
+
+## 2026-11-02 historical audit
 
 Audit date: 2026-11-02. Task: `2026-10-01-sol-packet-efficiency`.
 This is the review-first documentation packet only. N is not specified by the
