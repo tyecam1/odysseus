@@ -2,13 +2,13 @@
 artifact_type: agent-task
 task_schema: agent-task/v2
 task_id: 2026-11-04-hardware-aware-model-integration-and-retirement
-title: "Integrate recent qualified open models and retire unused weights with storage-first cleanup"
+title: "Refresh lab open-weight portfolio, clear recoverable old weights and evaluate historical workflows including Laya"
 status: inbox
-priority: medium
+priority: high
 task_type: recent-model-integration-and-storage-aware-retirement
 created_by: chatgpt
 created_at: 2026-11-04
-updated_at: 2026-11-04
+updated_at: 2026-12-07
 executor: codex_subscription
 execution_mode: evidence-first-bounded-implementation
 architecture: single-plus-verifier
@@ -76,6 +76,55 @@ notes: "Operator correction 2026-11-04: do not spend evaluation effort on months
 ---
 
 # Hardware-aware open-model integration and retirement
+
+## Operator-directed December lab refresh (2026-12-07)
+
+This is the next bounded execution packet of this existing work item. For this packet, it supersedes the earlier general shortlist and host scope: **lab only, clear the existing lab LLM model suite and replace it with the smallest empirically justified portfolio.** The home estate, experiment edge, non-LLM specialist weights, and unrelated future work remain outside this packet. The operator expressly requests removal of current lab LLM weights; do not infer authority for other data, services, expenditure or security changes. Do not bypass the existing host-change and release gates.
+
+### 1. Strong-model workload analysis and benchmark design
+
+Run a preflight on the live lab worker, current Odysseus dev HEAD and actual deployed revision. Use the newest authenticated Claude Opus rolling lane at high effort for substantive cross-workflow analysis, subject to current qualification/currency policy; if unavailable, record exact debt and continue independent mechanical work. Use Sol for independent verification per AGENTS.md. Delegate independent read-only trace gathering, fixture construction and mechanical validation to cheaper qualified workers. Keep GPU inference serial and yield to experiment reservations.
+
+Have the strong model inspect actual historical task cards, run/route/verification receipts, usage and escalation traces, prompt applications, repository history and accepted work in Odysseus, obsidian-PhD (J1/J2/ICAC, evidence retrieval/extraction/synthesis, manuscript and provenance checks), S2-E1 (ROS 2 logs, perception and code tests), and Misumi (personal assistant, tool calls, classification, memory/retrieval). Use read-only cross-repo access; no private payload copies or cross-domain writes. Sample recent, recurring and high-consequence work, quantify frequencies, cost/latency, failure/rework and where deterministic tools already suffice. Cite trace paths/IDs, state sampling gaps, and distinguish observed demand from speculative uses.
+
+Before testing, freeze task-class hypotheses, representative historical replay fixtures, disjoint held-out units, deterministic or independently adjudicated labels, quality floors, latency/resource targets and promotion rules. Include historical failure cases, not only easy wins. Map each candidate to all plausible workflows, including novel capability combinations (e.g. Laya gate -> generative execution -> independent verification). Require explicit negative cases and abstention. Reuse LM1–LM4, existing JEV/System One and local eval authority; no separate queue/router/benchmark authority.
+
+### 2. Recoverable clean-out before new downloads
+
+Attest current hardware, free disk, runtime/driver, installed tags/artifacts/revisions/digests/refcounts, active consumers, local routing/fallbacks and experiment reservations. Preserve baseline benchmark results and run only missing controlled incumbent comparisons before removal. Record all current aliases, model-store paths and exact restoration procedures. Prove exact artifacts are recoverable (including gated or custom weights); where needed stage a verified backup outside the live model store, or retain the irrecoverable/fallback artifact and record the exception. Drain active jobs, disable or fail-close affected lab routes via existing admission controls, and ensure qualified fallback availability before removing incumbent tags using runtime-supported exact-target operations. Never delete shared underlying blobs by hand, vector indexes/embeddings needed by active retrieval, research data, ROS bags, calibration, repos, credentials or non-target service assets. Do not stop unrelated services or change home/Jetson. Record before/after inventory, recovered bytes, any retained safety exception, route status and rollback test. If a protected approval or active workload prevents full removal, clear the safe subset and continue all independent testing; surface one exact blocker, not a blanket stop.
+
+### 3. Mandatory candidate matrix (verify exact release, checkpoint and licence at execution)
+
+Screen every nominated family/variant below rather than only the apparent leaderboard winner. These are dated research leads, not prequalified model IDs, release claims or guaranteed runtime support. Verify upstream source, available artifact, licence, access, integrity and real Ampere/runtime compatibility; correct erroneous names with evidence and record blocked/unavailable variants explicitly. Laya is an explicit exception to recency admission.
+
+| Candidate | Source lead | Initial hypothesis (not a binding) |
+|---|---|---|
+| Ternary Bonsai 2.5 27B | https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF | Native ternary compact agent, strong reasoning, bounded coding; test actual specialised kernel on RTX 3080 |
+| MiniCPM5-15B-A2.5B | https://huggingface.co/openbmb/MiniCPM5-15B-A2.5B | Local-fast, schema/tool use, agent execution, extraction |
+| Molmo 3 4B | https://huggingface.co/allenai/Molmo3-4B | Lightweight document/image and spatial perception |
+| Molmo 3 8B | https://huggingface.co/allenai/Molmo3-8B | Stronger spatial grounding and semantic glovebox interpretation |
+| Qwen4-35B-A3B | https://huggingface.co/Qwen/Qwen4-35B-A3B | Hybrid strong reasoning, multimodal and coding |
+| Nemotron 3.5 Bolt E2B | https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-BF16 | Cheap local classification/routing and tool execution |
+| EKA-1 | https://huggingface.co/soketlabs/EKA-1 | General reasoning and agent execution |
+| DR Tulu 2 4B | https://huggingface.co/allenai/DR-Tulu2-4B | Bounded scientific search, source discovery and retrieval |
+| MolmoWeb 2 4B and 9B | https://allenai.org/blog/molmoweb2 | Browser task execution in sandbox, no external side effects |
+| Laya | Existing System One card and live adapter/config/source | Native Choice/Score/Noul decision gates; evaluate CPU/batch placement |
+
+Download one candidate at a time; use a representative compatible quant/runtime, screen on frozen workloads, sweep only justified finalists (including KV cache/context, offload, ternary kernel and CPU-only placement). Test real model/artifact through existing execution interfaces wherever feasible; use temporary private runtimes if needed, clean them afterwards and never equate scratch success with production qualification. No new persistent serving stack without existing governed acceptance. Include 8K/32K and longer context only where workload requires it. Measure exact model/revision/digest/quant/runtime, accuracy and task completion, source fidelity, tool correctness, p50/p95 latency, time to first token, prompt/decode speed, cold/warm load, peak VRAM/RAM, GPU residency, energy/resource proxies, escalation and rework. Use repeat trials for finalists and deterministic tests where possible. Include sustained multi-turn task completion, not just single-response microbenchmarks. Specialist models are tested against relevant tasks, not penalised for unsupported modalities. Compare to historic incumbent evidence with matched replay/controls; reinstall only necessary controls if comparability cannot otherwise be established.
+
+### 4. Laya is a first-class experimental lane
+
+Coordinate with the existing ready card `automation/review/agent-tasks/ready/2026-10-01-system-one-research-decision-layer.agent-task.md` and the continuous local-agent lab inbox card; reuse their contracts, fixtures and acceptance receipts. System One's implementation evidence is not evidence of live Laya qualification. Discover the exact current Laya checkpoint/package, native primitives and adapter, resolve local runtime and licence, then execute real calls through the existing typed-decision interface. Evaluate Choice, Score and Noul independently, CPU and batch feasibility, probability calibration (Brier score or suitable native equivalent), confidence/abstention, false-confidence, latency, and downstream correction burden. If a primitive lacks native support, report unsupported rather than emulating it. Compare on shared held-out historical decisions with deterministic heuristics, eligible CLM-8B/Jev evidence or qualified local generative baselines, and independent strong-model/human labels; do not incur remote costs or activate other providers without permission.
+
+Have Opus reason specifically about recurring low-cost decisions across PhD, backend and personal workflows: paper/gap triage, next-action selection, evidence-ceiling warnings, continuation vs stop, preflight/route selection, escalation, tool/action admission, best-of-N selection when supported, and verifier flags. Quantify potential generative calls avoided, including false-positive/negative consequences and replayed cascade outcomes. No Laya final inclusion/exclusion, evidence promotion, safety or authorial decisions. Begin zero-shot; consider a tuned head only where held-out evidence and sufficient labels justify a separate governed change. No artificial second decision layer.
+
+### 5. Portfolio decision and delivery
+
+Have the strong model synthesise a per-workflow evidence matrix and Pareto frontier (quality, end-to-end latency/throughput, resource use, cost, reliability). Recommend the minimum viable retained model set, explicit alias/task/host qualification, deterministic-first routes, specialist chaining, and escalation rules. Compare legacy versus proposed portfolio on representative historical replays and actual low-risk production-path canaries; quantify expected/observed gains separately. Retain/re-pull an incumbent only if measured evidence warrants it or rollback requires it. Remove rejected and superseded candidate weights when safe; accurately reconcile `config/models.yaml` with live inventory; do not silently disable a useful capability. A no-qualified-candidate outcome is valid and must restore a safe known-good route.
+
+Deliver within existing result_path: historical demand analysis, frozen corpus and manifest, raw/reproducible results and exceptions, model-by-workflow decision matrix, Laya native decision/calibration and cascade evaluation, before/after inventory and uninstall record, rollback evidence, precise routing/config diff and production canary evidence. Coordinate remaining multi-step unattended agent work with the existing continuous local-agent lab card; no duplicate runtime implementation. Apply the current deterministic checks -> newest Sol verifies exact head/evidence -> newest Opus decides chain before consequential merge/acceptance/closure. No unsupported claims of running, model promotion or research validity. Stop when every nominated variant has measured results or a documented real blocker, old suite disposition is reconciled, every affected route is healthy/fail-closed with verified fallback, and the strong-model portfolio review is delivered. Keep shipping-first admission and existing protected gates.
+
+
 
 ## Objective and stop condition
 
