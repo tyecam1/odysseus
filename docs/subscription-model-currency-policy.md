@@ -17,21 +17,15 @@ non-subscription APIs. Their qualification and benchmark controls remain intact.
 It does not enlarge write permissions, replace independent verification or
 relax PhD research authority.
 
-## Operator independent review roles (2026-11-26)
+## Review roles
 
-Use Claude Opus for Codex-written work and Codex Sol for GLM- or
-Claude-written work, subject to the routing contract's
-[independent review selection](aoteru-model-host-routing-contract.md#independent-review-selection-operator-2026-11-26)
-and any task-specific review gate. The standard GLM lane can corroborate when
-qualified. GLM-Flash is mechanical only and is outside the review pool.
+Model verdicts follow AGENTS.md “Decision authority”. Standard GLM can corroborate when qualified; GLM-Flash is mechanical only.
 
 Opus and Sol are routing roles, with the newest authenticated eligible model
 resolved at dispatch. Record the effective model per call. Missing evidence,
 model mismatch, or lack of a qualified route leaves recorded review debt.
 Alternate review requires the authority specified in the routing contract.
 The installed Codex resolver selects the newest eligible premium Codex model.
-Automatic author-family routing still requires implementation and verification
-through Odysseus.
 
 ## Codex subscription, current implemented path
 
