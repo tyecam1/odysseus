@@ -1,10 +1,12 @@
 # Lab GLM and GLM Flash execution evidence
 
-**2026-11-30 status. Ready and unfinished.** The lab registry admits standard
+**2026-11-30 status: card `ready`; qualification unfinished.** The lab registry admits standard
 `glm` for read-only advisory work. The merged `glm-flash` route awaits its own
 host qualification. Both routes still need authenticated model-currency
 evidence and deployed canaries. The dated sections preserve the evidence
 available at each step. See the [latest recheck](#2026-11-30-acceptance-recheck).
+
+Task: `2026-11-09-qualify-glm-and-glm-flash-on-lab-odysseus`.
 
 ## Reconciliation (read-only, 2026-11-09, lab `hz2-workstation`, `dev` at `6a67f639`)
 
@@ -231,8 +233,7 @@ registry exposes neither Haiku nor Terra as a qualified reviewer.
 `protected_handoff` remains with the Odysseus owner. Recheck when a governed
 execution can reach the existing authenticated lab API and launcher transport.
 Verify provider-attested currency and capture separate exact-input launcher
-and deployed HTTP canaries. Both GLM routes currently refuse implementation
-mode. Any future write canaries require separate authority and the existing
+and deployed HTTP canaries. Preflight admitted standard GLM for advisory work only and returned `provider_unqualified` for Flash. Refusal of implementation mode was not exercised against the deployed API in this session. Any future write canaries require separate authority and the existing
 lease and worktree lifecycle. Quota-only failover, owner acceptance and
 post-restart checks remain open. For rollback, record the live baseline
 before activation and verify restoration of service health, Codex default
