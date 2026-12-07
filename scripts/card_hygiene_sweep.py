@@ -146,7 +146,7 @@ def ci_verification_records(runs, ref, repo_slug, commit_sha):
         if not isinstance(repository, dict) or repository.get("full_name") != repo_slug:
             continue
         # A pull-request run's nominated head does not attest its checkout.
-        checkout = commit_sha if run.get("event") == "push" else run.get("checkout_sha")
+        checkout = run["checkout_sha"] if "checkout_sha" in run else commit_sha if run.get("event") == "push" else None
         yield {"source": "github_actions", "id": str(run.get("id") or ""), "workflow": "CI",
                "task_ref": ref, "commit_sha": commit_sha, "checkout_sha": checkout,
                "conclusion": run.get("conclusion") if run.get("status") == "completed" else "pending"}

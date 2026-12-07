@@ -16,11 +16,9 @@ Pass an existing GitHub Actions workflow-run export with `--ci-runs <workflow-ru
 
 Write `acceptance_criteria` as a YAML mapping from stable identifiers to checkable statements. Use `--base-ref <before-card-change>` to check committed additions against a known baseline. Without it the checker compares working cards to `HEAD`. A controller export may also provide an attested `first_work_sha`. The checker reads the criteria in that commit's parent, including cards that have moved between buckets. It warns if a new implementation card lacks valid criteria, or if the criteria were first added or changed at or after the first work commit. Unreadable history leaves a warning and cannot establish pre-registration.
 
-## Advisor acceptance design
+## Advisor acceptance
 
-`ODYSSEUS_ADVISOR_ACCEPTANCE` defaults off. Only an explicit `1` permits the staged evaluator to run. The controller supplies the owner-authorised classification of the whole deliverable and the criteria from the pre-work parent. Only an internal Odysseus tool can qualify. The evaluator refuses material sent in the owner's name, physical-world results, canonical thesis claims, any explicit protected gate and unknown scope. With the switch on, it requires the same exact-commit verification bundle and a passing source receipt for every current pre-registered criterion. The staged receipt binds the criterion IDs, machine record IDs, exact commit and actual advisor model. The existing owner acceptance, merge and deployment gates still govern delivery. The separate advisor-approval worker remains off. [Staged evaluator](../../src/advisor_acceptance.py), [owner inbox runtime](../../src/owner_inbox_runtime.py)
-
-May the advisor accept internal tools against pre-registered criteria and recorded evidence?
+Superseded by AGENTS.md "Decision authority" (2026-12-02): acceptance follows the single Sol-then-Opus chain, so the staged advisor evaluator from the lab run was removed before merge. The pre-registered criteria checks remain as deterministic evidence for that chain.
 
 ## Read-only verification debt check
 

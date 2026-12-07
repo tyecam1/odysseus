@@ -5,7 +5,6 @@ import pytest
 import yaml
 
 from scripts import card_hygiene_sweep as sweep
-from src import advisor_acceptance
 from src.task_verification import collect_verification, verification_recorded
 
 
@@ -136,7 +135,7 @@ def test_ci_export_binds_workflow_repository_and_checkout(verification):
            "status": "completed", "conclusion": "success", "event": "push"}
     work = {**work_snapshot(verification), "records": verification["records"][1:]}
     for candidate in ({**run, "event": "pull_request"}, {**run, "repository": {"full_name": "someone/else"}},
-                      {**run, "status": "in_progress"}, {**run, "head_sha": NEXT}):
+                      {**run, "status": "in_progress"}, {**run, "head_sha": NEXT}, {**run, "checkout_sha": NEXT}):
         records = sweep.ci_verification_records([candidate], REF, slug, SHA)
         status, edits = sweep.verification_proposal(REF, CARD, work, records)
         assert status["missing"] == ["ci"] and edits == {}
@@ -178,43 +177,3 @@ def test_criteria_checker_warns_for_new_or_late_criteria(tmp_path, registration)
     expected = {"missing": ["acceptance_criteria_missing"], "same_commit": ["acceptance_criteria_late"],
                 "after": ["acceptance_criteria_late"], "rewritten": ["acceptance_criteria_late"]}
     assert list(report["counts"]) == expected.get(registration, [])
-
-
-def acceptance(verification, *, scope="internal_tool", card=None, registered=CRITERIA):
-    return advisor_acceptance.evaluate_acceptance(SHA, verification=verification, scope=scope,
-        card=card or {**CARD, "acceptance_criteria": CRITERIA}, registered_criteria=registered,
-        advisor_model="claude-haiku-5-5")
-
-
-@pytest.mark.parametrize("value", [None, "0", "true"])
-def test_advisor_switch_defaults_off_and_refuses_before_touching_inputs(monkeypatch, value):
-    if value is None:
-        monkeypatch.delenv(advisor_acceptance.SWITCH, raising=False)
-    else:
-        monkeypatch.setenv(advisor_acceptance.SWITCH, value)
-    assert advisor_acceptance.evaluate_acceptance(None, card=None, registered_criteria=None, scope=None,
-                                                  advisor_model=None, verification=None) == {
-        "reason": "disabled", "receipt": None,
-    }
-
-
-@pytest.mark.parametrize("scope", ["owner_named_material", "physical_world_results", "canonical_thesis_claims", None])
-def test_advisor_refuses_protected_and_unknown_scopes_even_when_enabled(verification, monkeypatch, scope):
-    monkeypatch.setenv(advisor_acceptance.SWITCH, "1")
-    assert acceptance(verification, scope=scope) == {"reason": "protected_scope", "receipt": None}
-    assert acceptance(verification, card={**CARD, "owner_gate_class": "other_people"})["receipt"] is None
-
-
-def test_advisor_needs_evidence_for_each_preregistered_criterion(verification, monkeypatch):
-    monkeypatch.setenv(advisor_acceptance.SWITCH, "1")
-    assert acceptance(verification, registered={"cli": CRITERIA["cli"]})["reason"] == "criteria_not_registered"
-    verification["records"].append(record("criterion_check", "cli-run", criterion_id="cli", criterion=CRITERIA["cli"]))
-    verification["records"].append(record("criterion_check", "old-http", criterion_id="http",
-                                          criterion=CRITERIA["http"], commit_sha=NEXT))
-    assert acceptance(verification) == {"reason": "criteria_evidence_missing", "missing": ["http"], "receipt": None}
-    verification["records"].append(record("criterion_check", "http-run", criterion_id="http", criterion=CRITERIA["http"]))
-    outcome = acceptance(verification)
-    assert outcome["reason"] == "accepted"
-    assert outcome["receipt"]["commit_sha"] == SHA
-    assert outcome["receipt"]["criteria_evidence"] == {"cli": ["criterion_check:cli-run"],
-                                                        "http": ["criterion_check:http-run"]}
