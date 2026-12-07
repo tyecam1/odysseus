@@ -153,6 +153,7 @@ Sol and Opus are candidates for evidence-triggered escalation in their qualified
 ## Independent review
 
 Model verdicts for merge, acceptance and closure follow AGENTS.md “Decision authority”: the newest Sol verifies the exact head and the newest Opus decides. Qualified cheaper lanes (Haiku, Terra, standard GLM) may run bounded, labelled sub-checks; GLM-Flash is mechanical only.
+
 - Run deterministic diff, tests, lint, type/schema and source checks before
   model inference. Narrow review to changed files and new evidence since the
   last accepted review. Reuse still-valid prior findings; do not repeatedly
