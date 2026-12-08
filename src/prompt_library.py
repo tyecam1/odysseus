@@ -119,24 +119,37 @@ def improvement_report() -> dict:
     return rep
 
 
-def outcome(prompt_id: str, ok: bool, **extra: int) -> None:
-    """One-line hook for any pipeline: count a use of the promoted version as ok or failed."""
-    record(prompt_id, current_version(prompt_id), total=1, ok=int(ok), failed=int(not ok), **extra)
+def outcome(prompt_id: str, ok: bool, version: Optional[int] = None, **extra: int) -> None:
+    """One-line hook for any pipeline: count a use as ok or failed.  Pass the version that `get()` returned with the loaded text,
+    so a promotion after the load never credits the new version with the old prompt's results."""
+    record(prompt_id, version if version is not None else current_version(prompt_id), total=1, ok=int(ok), failed=int(not ok), **extra)
 
 
 def lint() -> list[str]:
-    """Structural problems in the library (empty = healthy): missing CURRENT, gaps, bad front matter, orphan parents."""
+    """Structural problems in the library (empty = healthy): missing CURRENT, gaps, bad front matter, orphan parents.
+    A non-numeric CURRENT or parent is reported, never raised."""
     bad: list[str] = []
     for cur in sorted(LIB.rglob("CURRENT")):
         pid = cur.parent.relative_to(LIB).as_posix()
         vs = versions(pid)
-        if not vs or int(cur.read_text().strip()) not in vs:
+        try:
+            pointer = int(cur.read_text().strip())
+        except ValueError:
+            pointer = None
+            bad.append(f"{pid}: CURRENT is not a number")
+        if not vs or (pointer is not None and pointer not in vs):
             bad.append(f"{pid}: CURRENT does not name an existing version")
         for v in vs:
             meta, body = _read(pid, v)
             if meta.get("id") != pid or meta.get("version") != str(v) or not body.strip():
                 bad.append(f"{pid} v{v}: bad front matter or empty body")
-            elif int(meta.get("parent", 0)) not in (0, *vs):
+                continue
+            try:
+                parent = int(meta.get("parent", 0))
+            except ValueError:
+                bad.append(f"{pid} v{v}: parent is not a number")
+                continue
+            if parent not in (0, *vs):
                 bad.append(f"{pid} v{v}: unknown parent")
     return bad
 
