@@ -3,10 +3,13 @@
 import asyncio
 import json
 import logging
+import os
 import re
+import sqlite3
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, Tuple
 
 from core.auth import RESERVED_USERNAMES
@@ -358,6 +361,8 @@ class TaskScheduler:
         self._instagram_export_next_monotonic = 0.0
         self._instagram_export_in_flight = False
         self._instagram_export_task = None
+        self._zotero_snapshot_next_monotonic = 0.0
+        self._zotero_snapshot_task = None
 
     def _set_run_progress(self, run_id: str, message: str):
         """Persist short live progress text for Activity while a run is active."""
@@ -607,6 +612,28 @@ class TaskScheduler:
                 except asyncio.CancelledError: pass
         logger.info("Task scheduler stopped")
 
+    def _run_zotero_snapshot_if_due(self):
+        """Refresh an explicitly configured lab source off the scheduler loop."""
+        source = os.getenv("ODYSSEUS_ZOTERO_SOURCE_DB")
+        if not source or time.monotonic() < self._zotero_snapshot_next_monotonic:
+            return
+        if self._zotero_snapshot_task and not self._zotero_snapshot_task.done():
+            return
+        from src.zotero_snapshot import REFRESH_INTERVAL_SECONDS, build_snapshot
+
+        self._zotero_snapshot_next_monotonic = time.monotonic() + REFRESH_INTERVAL_SECONDS
+        self._zotero_snapshot_task = asyncio.create_task(asyncio.to_thread(build_snapshot, Path(source)))
+        self._zotero_snapshot_task.add_done_callback(self._zotero_snapshot_done)
+
+    @staticmethod
+    def _zotero_snapshot_done(task):
+        if task.cancelled():
+            return
+        try:
+            task.result()
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            logger.warning("Zotero snapshot refresh failed (%s)", type(exc).__name__)
+
     async def _run_instagram_import_if_due(self):
         """Start the local-only Instagram job without blocking the scheduler loop."""
         registration = self._instagram_import_registration
@@ -814,6 +841,7 @@ class TaskScheduler:
             try:
                 await self._run_instagram_export_if_due()
                 await self._run_instagram_import_if_due()
+                self._run_zotero_snapshot_if_due()
                 await self._check_due_tasks()
             except Exception:
                 logger.exception("Error in task scheduler loop")

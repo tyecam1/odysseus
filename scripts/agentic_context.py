@@ -37,7 +37,8 @@ SAFE_SUMMARY = ("task_id", "title", "status", "priority", "risk_level",
 HYGIENE_FIELDS = ("owner_gate_class", "host_required_reason", "event_date", "parent_task", "child_tasks", "children")
 SAFE_CONTRACT = SAFE_SUMMARY + ("task_type", "execution_mode", "executor",
                "context_budget", "requires_remote_compute", "requires_local_model",
-               "requires_mcp", "requires_web", "allowed_paths", "denied_paths",
+               "requires_mcp", "requires_web", "requires_zotero", "requires_zotero_read",
+               "requires_zotero_write", "allowed_paths", "denied_paths",
                "inputs", "outputs", "blocked_by", "duplicates", "supersedes",
                "result_path") + HYGIENE_FIELDS
 

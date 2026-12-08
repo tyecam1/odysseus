@@ -39,6 +39,7 @@ META = ("task_id", "title", "priority", "status", "risk_level",
         "approval_required", "verification_route", "owner_target", "disposition",
         "due_date", "execution_host")
 DETAIL = META + ("task_type", "execution_mode", "context_budget", "executor",
+                 "requires_zotero", "requires_zotero_read", "requires_zotero_write",
                  "inputs", "outputs", "blocked_by", "allowed_paths", "denied_paths", "result_path") + HYGIENE_FIELDS
 RANK = {"running": 0, "ready": 1, "review": 2, "odysseus": 3, "claude": 3,
         "codex": 3, "local": 3, "inbox": 4, "blocked": 9, "blocked-human": 9}
