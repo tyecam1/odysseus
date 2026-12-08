@@ -1461,7 +1461,9 @@ def _release_owned_lease(db, run):
     db.expire_all()
     row = db.get(ParkLease, lease["lease_id"])
     if row is None or row.status == "released":
-        _checkpoint(run, lease=None)
+        # Released outside this run (for example by the operator's governed `am recover`): the debt is settled too,
+        # or `_unsettled` would block the advisor checkpoint for the rest of the activation.
+        _checkpoint(run, lease=None, lease_release_debt=None)
         return True
     if row.session_id != run.id or row.host_id != lease["host_id"]:
         _checkpoint(run, lease_release_debt="lease ownership changed")
