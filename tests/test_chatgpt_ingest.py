@@ -164,7 +164,7 @@ def test_filter_does_not_overmatch_and_fiction_interest_is_kept():
 
 def test_unproven_attribution_and_sensitive_terms_never_auto_approve():
     base = {"first_pass": "approve", "domain": "neutral", "sensitivity": "ordinary", "speaker_basis": "user_first_person"}
-    third = ci.postfilter({**base, "description": "Cllr Emma Cox seeks a legal opinion", "speaker_basis": "on_behalf_of_other"})
+    third = ci.postfilter({**base, "description": "Cllr Pat Sample seeks a legal opinion", "speaker_basis": "on_behalf_of_other"})
     assert third["first_pass"] == "needs_stronger_model" and third["sensitivity"] == "restricted"
     ident = ci.postfilter({**base, "description": "User identifies as the chair of a parish council"})
     assert ident["first_pass"] == "needs_stronger_model"
@@ -475,6 +475,106 @@ def test_resolve_gates_agent_decides_and_escalates_only_credentials(tmp_path):
     assert latest[ids["User's mother likes watercolour painting"]]["wing"] == "people"
     assert latest[ids["User stores the api key in a note"]]["review"] == "human_gate"
     assert ci.resolve_gates("imp", llm, root=tmp_path, inv=lambda d: [])["accepted"] == 0
+
+
+def test_unchanged_conversations_are_skipped_across_exports(tmp_path):
+    z = _zip(tmp_path / "e.zip", [_conv("c1", "I decided on radar"), _conv("c2", "hi there")])
+    assert ci.stage(z, "imp1", root=tmp_path)["created"] == 2
+    second = ci.stage(z, "imp2", root=tmp_path)                    # a second export with another import id
+    assert second["unchanged"] == 2 and second["created"] == 0
+    z2 = _zip(tmp_path / "f.zip", [_conv("c1", "I decided on radar, then changed my mind"), _conv("c2", "hi there")])
+    third = ci.stage(z2, "imp3", root=tmp_path)
+    assert third["revised"] == 1 and third["unchanged"] == 1
+
+
+def test_credential_in_assistant_text_quarantines_the_conversation(tmp_path):
+    conv = _conv("c1", "please help")
+    conv["mapping"]["a1"]["message"]["content"]["parts"] = ["use api_key = ABCDEF123456 here"]
+    assert ci.stage(_zip(tmp_path / "e.zip", [conv]), "imp", root=tmp_path)["quarantined"] == 1
+
+
+def test_ids_are_validated_contained_and_one_process_holds_an_import(tmp_path):
+    assert ci.valid_import_id("0123456789ab") and not ci.valid_import_id("imp")
+    assert ci.valid_import_id("imp-1", synthetic=True) and not ci.valid_import_id("../x", synthetic=True)
+    z = _zip(tmp_path / "e.zip", [_conv("c1", "hello there")])
+    with pytest.raises(ValueError):
+        ci.stage(z, "../escape", root=tmp_path / "root")
+    unsafe = _zip(tmp_path / "u.zip", [_conv("../evil", "hello there")])
+    assert ci.stage(unsafe, "imp", root=tmp_path)["skipped_unsafe_id"] == 1
+    with ci._import_lock("imp", tmp_path):
+        with pytest.raises(ci.ImportBusy):
+            with ci._import_lock("imp", tmp_path):
+                pass
+    with ci._import_lock("imp", tmp_path):
+        pass
+
+
+def test_only_conversations_every_local_reader_failed_are_exported_and_stale_replies_are_rejected(tmp_path):
+    z = _zip(tmp_path / "e.zip", [_conv("c1", "first"), _conv("c2", "second")])
+    ci.stage(z, "imp", root=tmp_path)
+    assert ci.unread_cids("imp", root=tmp_path) == []             # nothing has been attempted, so nothing may leave the lab
+
+    def llm(system, user):
+        return "not json" if "first" in user else _local(system, user)
+    ci.extract("imp", llm, root=tmp_path)
+    assert ci.unread_cids("imp", root=tmp_path) == ["c1"]
+    out = tmp_path / "out"
+    assert ci.export_unread("imp", str(out), root=tmp_path) == {"exported": 1}
+    sent = json.loads((out / "c1.json").read_text())
+    assert sent["conv_hash"] and sent["prompt"] == ci.PROMPT_VERSION
+    (out / "c1.reply").write_text(_local("", ""))
+    (out / "c1.json").write_text(json.dumps({**sent, "conv_hash": "another-revision"}))
+    stale = ci.import_replies("imp", str(out), "paid-reader", root=tmp_path)
+    assert stale["rejected"] == 1 and stale["read"] == 0
+    (out / "c1.json").write_text(json.dumps({**sent, "prompt": "v0"}))
+    assert ci.import_replies("imp", str(out), "paid-reader", root=tmp_path)["rejected"] == 1
+    (out / "c1.json").write_text(json.dumps(sent))
+    fresh = ci.import_replies("imp", str(out), "paid-reader", root=tmp_path)
+    assert fresh["read"] == 1 and fresh["rejected"] == 0
+    assert ci.unread_cids("imp", root=tmp_path) == []
+
+
+def test_handoff_keys_on_review_state_emits_withdrawals_and_uses_a_fixed_destination(tmp_path):
+    work = tmp_path / "imp"
+    work.mkdir()
+    row = ci._row("imp", "c1", {"kind": "goal", "description": "User holds a standing goal alpha", "msgs": [], "domain": "misumi",
+                                "validity": "unknown", "sensitivity": "ordinary", "speaker_basis": "user_first_person",
+                                "confidence": 0.9, "first_pass": "approve", "proposed_destination": "free text"}, "h")
+    ci._append(work / "ledger.jsonl", {**row, "review": "human_gate", "proposed_destination": "free text from the reviewer"})
+    assert ci.handoff("imp", root=tmp_path) == {"misumi": 1}
+    assert ci.handoff("imp", root=tmp_path) == {}
+    ci._append(work / "ledger.jsonl", {**row, "review": "accepted_candidate"})
+    assert ci.handoff("imp", root=tmp_path) == {"misumi": 1}          # the review state changed
+    ci._append(work / "ledger.jsonl", {**row, "review": "rejected", "active": False})
+    assert ci.handoff("imp", root=tmp_path) == {"withdrawn": 1}
+    assert ci.handoff("imp", root=tmp_path) == {}
+    records = ci._read_jsonl(work / "handoff" / "misumi.jsonl")
+    assert [bool(r.get("withdrawn")) for r in records] == [False, False, True]
+    assert [r["destination"] for r in records if not r.get("withdrawn")] == ["misumi-review"] * 2
+    assert all(r["destination"] in ci.DESTINATIONS for r in records if "destination" in r)
+
+
+def test_gate_resolution_rejects_third_party_first_and_confines_the_people_wing(tmp_path):
+    work = tmp_path / "imp"
+    work.mkdir()
+    (tmp_path / "people.json").write_text(json.dumps({"names": ["Pat Sample"]}))     # lab-private config, never in the repository
+    cases = {"User's sister enjoys climbing": ("ordinary", "user_first_person"),
+             "User's mother lives near the coast": ("restricted", "third_party_or_assistant"),
+             "Pat Sample paints landscapes": ("ordinary", "user_first_person"),
+             "User's mother likes gardening": ("ordinary", "user_first_person")}
+    ids = {}
+    for i, (desc, (sens, basis)) in enumerate(cases.items()):
+        row = ci._row("imp", f"c{i}", {"kind": "preference", "description": desc, "msgs": [], "domain": "misumi", "validity": "unknown",
+                                       "sensitivity": sens, "speaker_basis": basis, "confidence": 0.9, "first_pass": "approve"}, "h")
+        ci._append(work / "ledger.jsonl", {**row, "review": "human_gate"})
+        ids[desc] = row["candidate_id"]
+    out = ci.resolve_gates("imp", lambda s, u: "", root=tmp_path, inv=lambda d: [])
+    assert out == {"accepted": 0, "rejected": 1, "people_wing": 2, "escalated": 1, "failed": 0}
+    latest = {r["candidate_id"]: r for r in ci._read_jsonl(work / "ledger.jsonl")}
+    assert latest[ids["User's mother lives near the coast"]]["review"] == "rejected"      # the restricted rejection came first
+    assert latest[ids["User's sister enjoys climbing"]]["review"] == "human_gate"          # another relative: human gate
+    assert latest[ids["Pat Sample paints landscapes"]]["wing"] == "people"
+    assert latest[ids["User's mother likes gardening"]]["wing"] == "people"
 
 
 import pytest as _pt
