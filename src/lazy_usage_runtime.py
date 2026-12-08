@@ -27,6 +27,7 @@ from src.delegation_preflight import delegation_preflight
 from src import lazy_usage_coordinator as coordinator
 from src.estate_worker_client import WorkerTransportError, call_worker
 from src.runtime_paths import get_app_root
+from src.task_verification import verification_recorded as _verification_recorded
 
 log = logging.getLogger(__name__)
 INITIALIZER = "estate-queue-priority-execution@v2"
@@ -632,19 +633,6 @@ def _settled_after(run, key, debt):
         return False
     settled_at, opened_at = _stamp(entry.get("at")), _stamp(debt.get("opened_at"))
     return settled_at is None or opened_at is None or settled_at >= opened_at
-
-
-def _verification_recorded(meta, commit_sha):
-    """A passing deterministic check recorded on the card for EXACTLY this commit, with a reference
-    and an attesting principal. It clears the verification debt of a finalised write; nothing the
-    writer itself produced can do so (its directory is denied to it)."""
-    if not isinstance(commit_sha, str) or not commit_sha:
-        return False
-    return any(isinstance(entry, dict) and str(entry.get("result", "")).lower() == "pass"
-               and entry.get("commit_sha") == commit_sha
-               and isinstance(entry.get("ref"), str) and entry["ref"].strip()
-               and isinstance(entry.get("verified_by"), str) and entry["verified_by"].strip()
-               for entry in (meta.get("verification_evidence") or []))
 
 
 def _deliverable_surface(meta):
