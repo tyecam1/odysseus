@@ -29,24 +29,9 @@ def _demo(tmp_path, monkeypatch, pointer="1", parent="0"):
     monkeypatch.setenv("ODYSSEUS_DATA_DIR", str(tmp_path / "data"))
     d = tmp_path / "lib" / "demo" / "x"
     d.mkdir(parents=True)
-    (d / "v1.md").write_text(f"---
-id: demo/x
-version: 1
-parent: {parent}
-reason: r
----
-One.
-")
-    (d / "v2.md").write_text("---
-id: demo/x
-version: 2
-parent: 1
-reason: r
----
-Two.
-")
-    (d / "CURRENT").write_text(pointer + "
-")
+    (d / "v1.md").write_text(f"---\nid: demo/x\nversion: 1\nparent: {parent}\nreason: r\n---\nOne.\n")
+    (d / "v2.md").write_text("---\nid: demo/x\nversion: 2\nparent: 1\nreason: r\n---\nTwo.\n")
+    (d / "CURRENT").write_text(pointer + "\n")
     return d
 
 
@@ -59,7 +44,6 @@ def test_lint_reports_non_numeric_pointers_instead_of_raising(tmp_path, monkeypa
 def test_outcome_credits_the_version_that_was_loaded(tmp_path, monkeypatch):
     d = _demo(tmp_path, monkeypatch)
     text, version = lib.get("demo/x")
-    (d / "CURRENT").write_text("2
-")                                 # promoted after the text was loaded
+    (d / "CURRENT").write_text("2\n")                                 # promoted after the text was loaded
     lib.outcome("demo/x", True, version=version)
     assert lib.summary("demo/x")["demo/x"] == {1: {"total": 1, "ok": 1, "failed": 0}}
