@@ -17,25 +17,15 @@ non-subscription APIs. Their qualification and benchmark controls remain intact.
 It does not enlarge write permissions, replace independent verification or
 relax PhD research authority.
 
-## Operator review-only economy exception (2026-11-10)
+## Review roles
 
-The standing operator preference for **review tasks only** is Haiku 5.5,
-Terra 6.1 or GLM-Flash, with the cheapest qualified adequate route selected
-by Odysseus. This supersedes the *premium-only tier preference* above **for
-review dispatch only**. It does not permit stale model versions, unverified
-provider aliases, unqualified workers, unapproved write actions, or silent
-fallback. The named models are desired review identities, not evidence that
-the live subscription/API catalogues expose them. Resolve current available
-model IDs and eligibility at dispatch; fail closed rather than silently use
-Sol/Opus/Fable when unavailable. Other task classes retain the existing
-premium-subscription rule until separately changed by the operator.
+Model verdicts follow AGENTS.md “Decision authority”. Standard GLM can corroborate when qualified; GLM-Flash is mechanical only.
 
-**Not yet enforced by the installed Codex resolver**:
-`src/subscription_model_policy.py` currently selects the newest premium Codex
-model without a review-role path. Provider adapters and review task-class
-routing must be changed and tested through the existing central router; do
-not claim this written preference already changes runtime calls. See the
-routing contract's standing review-model budget preference.
+Opus and Sol are routing roles, with the newest authenticated eligible model
+resolved at dispatch. Record the effective model per call. Missing evidence,
+model mismatch, or lack of a qualified route leaves recorded review debt.
+Alternate review requires the authority specified in the routing contract.
+The installed Codex resolver selects the newest eligible premium Codex model.
 
 ## Codex subscription, current implemented path
 
@@ -50,12 +40,10 @@ routing contract's standing review-model budget preference.
   slugs are never selected automatically; Astra requires explicit human
   instruction and, at runtime, the operator-set `AOTERU_ALLOW_ASTRA=1`
   opt-in. Without it, Astra entries are invisible to the selector.
-- A **minimum version floor**, currently GPT 6.0 (the newest release the
-  live authenticated catalogue actually offers as of 2026-10-24), prevents
-  an out-of-date catalogue from silently selecting a retired premium tier.
-  This is a safety condition, not an operator model knob. Later eligible
-  versions are auto-selected. The floor must never be pinned above what the
-  live catalogue offers; doing so fails dispatch closed against reality.
+- A **minimum version floor** in the resolver rejects stale catalogues. The
+  floor is a safety check and later eligible releases are selected
+  automatically. Keep the floor grounded in the authenticated catalogue
+  observed on the dispatch account.
 - On dispatch the code passes `--model <resolved>` explicitly on BOTH
   read-only and workspace-write runs. The only configurable inference dial
   is `AOTERU_SUBSCRIPTION_REASONING_EFFORT` (low, medium, high, xhigh, max;
@@ -72,12 +60,11 @@ routing contract's standing review-model budget preference.
 
 ## Other subscription execution paths
 
-- Claude Code: use the CLI's **`opus` rolling family alias**, not a
-  versioned model ID, and keep its CLI updated. Any configured aliases or
-  environment substitutions that pin an older snapshot are non-compliant.
-  The alias must be independently verified against its effective model
-  before claiming runtime enforcement; provider safety substitutions and
-  client-version drift can still occur.
+- Claude Code uses the official CLI's rolling `opus` alias for the Opus role
+  and rolling `sonnet` alias for the Sonnet role. Keep the CLI current and
+  independently verify the served model and its currency before claiming
+  enforcement. A substituted family, stale version, or missing attestation
+  fails closed.
 - Other subscription CLIs (e.g. GLM): no executable latest-model attestation
   is yet installed here. They must NOT be claimed compliant or silently
   routed under this policy until a tested provider-specific latest resolver,
