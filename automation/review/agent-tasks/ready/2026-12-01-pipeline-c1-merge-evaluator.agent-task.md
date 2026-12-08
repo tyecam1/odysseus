@@ -43,6 +43,11 @@ denied_paths:
   - "**/*token*"
   - "**/*password*"
 result_path: docs/runtime-work-packages/2026-12-01-pipeline-c1-merge-evaluator.md
+verification_evidence:
+  - result: "pass"
+    commit_sha: "8df36f7f0d75dd8a6dbeeff6c8f8705b690deeb0"
+    ref: "lab /tmp/debtsuites-20261207/8df36f7f0d.log: 11010 passed, 0 failed; published as PR #360"
+    verified_by: "controller (claude-opus-5-5), 2026-12-07: full pytest suite on the lab in a throwaway worktree at exactly this commit"
 ---
 
 ## Plan (from the governing plan authored by claude-opus-5-5, 2026-12-01; step 0 verifies against HEAD)

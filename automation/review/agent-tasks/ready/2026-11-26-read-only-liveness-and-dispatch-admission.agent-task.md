@@ -114,3 +114,9 @@ Fault tests: a long read that keeps producing output completes; a silent hang is
 - Priority order is the only ordering. Do not add deadlines, time-boxes or concurrency caps of your own.
 - Never touch owner approval, delegation or card-approval code paths except where this card names them, and never widen what a model may approve.
 - Record the actual model used in every verification record.
+
+## Progress check (2026-12-07, Opus acceptance decision: NOT YET)
+
+- Delivered so far: PR #323 merge 5498873c76c9932664c7ce18a5b006cfe3880c0e: design and handoff (plan step 1, step 5 note); Opus APPROVE_WITH_CONDITIONS.
+- Unmet done-when criteria: the four fault tests and the switch-off regression test pass; full suite green. No implementation exists yet.
+- Smallest next step (this is what the next dispatch of this card does): plan steps 2-4 and 6, staged as review condition 5 says (Codex only, Linux lab only, setsid with boot_id/PID/start-time settlement, switch off by default), with the four fault tests, the switch-off regression test, the control-plane restart test (condition 6) and a full lab suite.

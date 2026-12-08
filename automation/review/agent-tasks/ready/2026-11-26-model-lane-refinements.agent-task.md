@@ -45,6 +45,11 @@ inputs:
   - docs/subscription-model-currency-policy.md
   - automation/review/model-lane-review/2026-11-26-opus-model-use-review.md
 result_path: docs/runtime-work-packages/2026-11-26-model-lane-refinements.md
+verification_evidence:
+  - result: "pass"
+    commit_sha: "29282ffe836d46f1e8eba2211d4c0788bbebdb15"
+    ref: "lab /tmp/debtsuites-20261207/29282ffe83.log: 10994 passed, 0 failed; published as PR #350"
+    verified_by: "controller (claude-opus-5-5), 2026-12-07: full pytest suite on the lab in a throwaway worktree at exactly this commit"
 ---
 
 ## Plan (written 2026-11-26 by the controller; step 0 is to verify it against HEAD)

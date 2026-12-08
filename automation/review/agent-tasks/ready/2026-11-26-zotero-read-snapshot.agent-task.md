@@ -42,6 +42,11 @@ inputs:
   - AGENTS.md
   - docs/aoteru-model-host-routing-contract.md
 result_path: docs/runtime-work-packages/2026-11-26-zotero-read-snapshot.md
+verification_evidence:
+  - result: "pass"
+    commit_sha: "b0769e7236f7db7c58fe3993092ba788c6db9824"
+    ref: "lab /tmp/debtsuites-20261207/b0769e7236.log: 10994 passed, 0 failed; published as PR #366"
+    verified_by: "controller (claude-opus-5-5), 2026-12-07: full pytest suite on the lab in a throwaway worktree at exactly this commit"
 ---
 
 ## Plan (written 2026-11-26 by the controller; step 0 is to verify it against HEAD)
