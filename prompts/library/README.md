@@ -5,12 +5,16 @@ one.  Outcome counts (never text) go to <data>/prompt-library/outcomes.jsonl.
 
 Loop: pipelines load text via `text(id)` and call `outcome()`/`record()` -> `python -m src.prompt_library cycle` (lint, weak prompts,
 children with evidence) -> an agent drafts a child with `register_child` -> `promote` only if it beats its parent.  The recurring
-work item (docs/routine-owner-data-export-ingest.agent-task.md) runs the cycle.  tests/test_prompt_coverage.py fails if a pipeline adds a
-large inline prompt constant.
+work item (docs/routine-owner-data-export-ingest.agent-task.md) runs the cycle.  tests/test_prompt_coverage.py fails only for a module-level
+plain assignment (`NAME = "..."`) whose name contains SYSTEM or PROMPT and whose string is longer than 200 characters; dictionary
+values, annotated assignments and other static forms are not detected.
 
 ## Migrated (library ids)
-chatgpt/* (7), research/* (6: plan, query-gen, synthesize, stop, final-report, goal-extractor), context/self-summary,
-instagram/triage, teacher/* (4).
+chatgpt/* (7, ingest PR) and 12 static prompts in this PR: research/* (6: plan, query-gen, synthesize, stop, final-report,
+goal-extractor), context/self-summary, instagram/triage, teacher/* (4).
+
+## Not migrated
+`deep_research.CATEGORY_PROMPTS` (the per-category prompt dictionary in src/deep_research.py) is still inline.
 
 ## Runtime-assembled directives (not static text; migrate case by case when they become stable)
 src/agent_loop.py (plan/guide directives, per-turn system messages), src/chat_processor.py, src/task_scheduler.py,
