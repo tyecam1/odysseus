@@ -399,6 +399,22 @@ def test_an_unconfirmed_list_suspends_ticks_for_the_day_and_carries_over(w):
     assert w.sent[-1][1].splitlines()[0] == "[ ] 1 Draft figures"
 
 
+def test_a_stop_during_the_send_leaves_the_day_unconfirmed(w):
+    send = w.send
+
+    def stop(*args):
+        raise SystemExit(1)                                       # not caught by post(): the process ends mid-send
+
+    w.send = stop
+    with pytest.raises(SystemExit):
+        w.run()
+    w.send = send
+    assert w.saved()["unconfirmed"] == "2026-11-26"
+    w.say("done 1")
+    assert w.run(T0 + 60) == "unconfirmed"
+    assert w.ticks("m0") == []                                    # no ledger row for a reply to a list that may not have arrived
+
+
 def test_quoted_frontmatter_values_keep_their_hash(tmp_path):
     vault = tmp_path / "vault" / "10-inbox"
     vault.mkdir(parents=True)

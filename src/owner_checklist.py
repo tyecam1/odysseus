@@ -502,11 +502,12 @@ def step(owner: str, channel: dict, url: str, state_path: Path, clock: Callable,
             kept.append(dict(entry, tries=entry["tries"] + 1))
     state["retire"] = kept
     if state["day"] != day and not backlog and inbox.DIGEST_AT <= inbox.minutes_of_day(now) < inbox.QUIET_START:
-        before = {k: state[k] for k in ("day", "items", "posted_at", "dropped", "stale")}
+        before = {k: state[k] for k in ("day", "items", "posted_at", "dropped", "stale", "unconfirmed")}
         items, carried = build_day(state, source)
         state.update(day=day, items=items)
         if items or before["items"] or before["posted_at"] is None:
             state["posted_at"] = int(now)  # ntfy timestamps have one-second precision
+            state["unconfirmed"] = day  # until delivery is confirmed: a stop during the send leaves the day unconfirmed
             save()  # reserve the day before sending, including ambiguous delivery
             sent = post(_title(now), render(items))
             if sent is not False:
@@ -515,9 +516,8 @@ def step(owner: str, channel: dict, url: str, state_path: Path, clock: Callable,
                     schedule(state["last_list"], 0)
                     state["last_list"] = pub[-1]
                 if sent:
+                    state["unconfirmed"] = None
                     state["history"].extend({"day": day, "kind": "carried", "text": item["text"]} for item in carried)
-                else:
-                    state["unconfirmed"] = day  # delivery unknown: keep the day and items, record no tick, carry nothing
                 outcome.append("daily")
             else:
                 state.update(before)  # definite refusal only; yesterday's numbers still apply
