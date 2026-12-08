@@ -35,7 +35,7 @@ Every 60 days (adjustable by the owner) (and on demand) bring the owner's platfo
 ## Boundaries
 
 - No canonical writes; PhD and Misumi stay human-gated; destructive, financial, credential-bearing and other-people-consent items go to the owner.
-- Local models only for private text; stronger review stays local-strong unless a separate egress decision exists.
+- Privacy, egress, retention and withdrawal rules are defined once in the ChatGPT ingest card (`automation/review/agent-tasks/inbox/2026-10-02-chatgpt-export-ingestion-via-memory-sources.agent-task.md`, #217); this card does not restate them.
 - No source text in Git, logs, telemetry, PR descriptions.
 - Honour write leases and approval gates; one run per source at a time.
 
@@ -43,9 +43,6 @@ Every 60 days (adjustable by the owner) (and on demand) bring the owner's platfo
 
 An owner-triggered cycle completes for each enabled source and the report is delivered; failures are reported, not retried silently.
 
-## Owner decisions (2026-11-06)
+## Authority
 
-- Cadence 60 days, adjustable.  Gates are resolved by a context-aware agent; the owner is asked only for credential, financial,
-  destructive or other-people-consent matters (see ~/.claude/dispatch-controller.md, Escalation minimisation).
-- Family content goes to the Misumi people wing (private store); unparseable conversations may use a low-cost paid lane;
-  the raw archive is deleted once processed.
+The ingest rules and the owner decisions of 2026-11-06 live in the #217 card. This card only schedules the cadence (60 days, adjustable) and the report.
