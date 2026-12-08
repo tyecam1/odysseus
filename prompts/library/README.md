@@ -3,7 +3,7 @@
 Central, versioned prompts for Odysseus pipelines (code: src/prompt_library.py).  Versions are immutable; CURRENT names the promoted
 one.  Outcome counts (never text) go to <data>/prompt-library/outcomes.jsonl.
 
-Loop: pipelines load text via `text(id)` and call `outcome()`/`record()` -> `python -m src.prompt_library cycle` (lint, weak prompts,
+Loop: pipelines load the text and its version via `get(id)` and call `outcome(id, ok, version=...)`/`record()` with that loaded version -> `python -m src.prompt_library cycle` (lint, weak prompts,
 children with evidence) -> an agent drafts a child with `register_child` -> `promote` only if it beats its parent.  The recurring
 work item (docs/routine-owner-data-export-ingest.agent-task.md) runs the cycle.  tests/test_prompt_coverage.py fails only for a module-level
 plain assignment (`NAME = "..."`) whose name contains SYSTEM or PROMPT and whose string is longer than 200 characters; dictionary
