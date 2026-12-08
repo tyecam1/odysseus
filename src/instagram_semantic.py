@@ -31,7 +31,7 @@ DEFAULT_BATCH = 400          # at most this many inferences per run; the rest wa
 DEFAULT_DOMAINS = ("misumi", "obsidian-phd")  # model-routed items are a flagged low tier ("model"); PhD evidence is thin (5 holdout leads)
 
 from src import prompt_library as _prompt_lib
-SYSTEM = _prompt_lib.text("instagram/triage")
+SYSTEM, _SYSTEM_VERSION = _prompt_lib.get("instagram/triage")      # the version loaded is the version credited
 
 
 def semantic_enabled() -> bool:
@@ -110,5 +110,5 @@ def classify_semantic(payload: Any, model: str) -> Optional[dict[str, Any]]:
         logger.warning("Instagram semantic call failed (upstream error body withheld)")      # it can echo the prompt, i.e. caption text
         return None
     verdict = parse_reply(result.get("output"))
-    _prompt_lib.outcome("instagram/triage", verdict is not None)
+    _prompt_lib.outcome("instagram/triage", verdict is not None, version=_SYSTEM_VERSION)
     return None if verdict is None else {**verdict, "model": model, "prompt": PROMPT_VERSION, "identity": objective_identity(payload)}
