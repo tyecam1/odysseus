@@ -86,20 +86,22 @@ def register_child(prompt_id: str, body: str, *, parent: int, reason: str) -> in
     if not reason.strip():
         raise ValueError("a change reason is required")
     n = max(versions(prompt_id)) + 1
-    (LIB / prompt_id / f"v{n}.md").write_text(f"---\nid: {prompt_id}\nversion: {n}\nparent: {parent}\nreason: {reason.strip()}\n---\n{body.rstrip()}\n",
+    (LIB / prompt_id / f"v{n}.md").write_text(f"---\nid: {prompt_id}\nversion: {n}\nparent: {parent}\nreason: {json.dumps(reason.strip())}\n---\n{body.rstrip()}\n",
                                               encoding="utf-8")
     return n
 
 
 def promote(prompt_id: str, version: int, *, metric: str = "ok_rate", margin: float = 0.0) -> bool:
-    """Make a child current only if its recorded outcomes beat its parent on `metric` (ok/total).  Deterministic, no model."""
+    """Make a child current only if its recorded outcomes strictly beat its parent (by more than `margin`) on `metric`, the rate of
+    that outcome count over `total` ("ok_rate" is ok/total; higher is better).  Deterministic, no model."""
     meta, _ = _read(prompt_id, version)
     s = summary(prompt_id).get(prompt_id, {})
+    key = metric[:-5] if metric.endswith("_rate") else metric
     def rate(v: int) -> Optional[float]:
         c = s.get(v, {})
-        return c.get("ok", 0) / c["total"] if c.get("total") else None
+        return c.get(key, 0) / c["total"] if c.get("total") else None
     child, parent = rate(version), rate(int(meta.get("parent", 0)))
-    if child is None or parent is None or child < parent + margin:
+    if child is None or parent is None or child <= parent + margin:
         return False
     (LIB / prompt_id / "CURRENT").write_text(f"{version}\n")
     return True
