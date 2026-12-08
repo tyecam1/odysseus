@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from src import prompt_library as _lib
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -84,6 +85,66 @@ def _read_jsonl(path: Path) -> list[dict]:
     return out
 
 
+ID_REAL = re.compile(r"[0-9a-f]{12}")
+ID_SYNTHETIC = re.compile(r"[a-z0-9-]{1,40}")
+SAFE_CID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+
+
+def valid_import_id(import_id: str, synthetic: bool = False) -> bool:
+    return bool((ID_SYNTHETIC if synthetic else ID_REAL).fullmatch(str(import_id)))
+
+
+def _work(import_id: str, root: Optional[Path] = None, create: bool = True) -> Path:
+    """The private working directory of one import; the id can never leave the ingestion root."""
+    base = (root or _data_root()).resolve()
+    path = (base / str(import_id)).resolve()
+    if not str(import_id) or path.parent != base:
+        raise ValueError("import id escapes the ingestion root")
+    return _private(path) if create else path
+
+
+class ImportBusy(RuntimeError):
+    """Another process holds this import."""
+
+
+@contextlib.contextmanager
+def _import_lock(import_id: str, root: Optional[Path] = None) -> Iterator[None]:
+    import fcntl
+
+    fd = os.open(_work(import_id, root) / ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise ImportBusy("another run holds this import") from None
+        yield
+    finally:
+        os.close(fd)
+
+
+def _attempts(work: Path) -> dict:
+    path = work / "attempts.json"
+    return json.loads(path.read_text()) if path.is_file() else {}
+
+
+def _note_attempts(work: Path, reader: str, failures: dict) -> None:
+    """Record which local reader attempted and failed on which revision (no text); only these may reach the paid lane."""
+    if not failures:
+        return
+    data = _attempts(work)
+    for cid, key in failures.items():
+        data.setdefault(cid, {})[reader] = key
+    _write_private(work / "attempts.json", [json.dumps(data)])
+
+
+def _save_seen(path: Path, seen: dict) -> None:
+    current = json.loads(path.read_text()) if path.is_file() else {}
+    current.update(seen)
+    tmp = path.with_name(path.name + ".tmp")
+    _write_private(tmp, [json.dumps(current)])
+    os.replace(tmp, path)
+
+
 # ---------------------------------------------------------------- stage: deterministic parse
 
 def iter_conversations(zip_path: Path) -> Iterator[dict]:
@@ -149,10 +210,13 @@ def linearize(conv: dict) -> list[dict]:
 def stage(zip_path: Path, import_id: str, *, root: Optional[Path] = None, limit: Optional[int] = None) -> dict:
     from src.source_events import record_source_event, store_source_event_payload
 
-    work = _private((root or _data_root()) / import_id)
+    work = _work(import_id, root)
     ckpt_path = work / "stage-checkpoint.json"
     ckpt = json.loads(ckpt_path.read_text()) if ckpt_path.is_file() else {}
-    counts = {"conversations": 0, "created": 0, "revised": 0, "unchanged": 0, "skipped_empty": 0, "quarantined": 0}
+    seen_path = _private((root or _data_root()).resolve()) / "seen-conversations.json"    # across exports: (conversation_id, update hash)
+    seen = json.loads(seen_path.read_text()) if seen_path.is_file() else {}
+    counts = {"conversations": 0, "created": 0, "revised": 0, "unchanged": 0, "skipped_empty": 0, "skipped_unsafe_id": 0,
+              "quarantined": 0}
     manifest = work / "manifest.jsonl"
     for conv in iter_conversations(zip_path):
         if limit is not None and counts["conversations"] >= limit:
@@ -160,11 +224,14 @@ def stage(zip_path: Path, import_id: str, *, root: Optional[Path] = None, limit:
         cid = str(conv.get("conversation_id") or conv.get("id") or "")
         msgs = linearize(conv)
         counts["conversations"] += 1
+        if cid and not SAFE_CID.fullmatch(cid):
+            counts["skipped_unsafe_id"] += 1
+            continue
         if not cid or not any(m["role"] == "user" for m in msgs):
             counts["skipped_empty"] += 1
             continue
         digest = hashlib.sha256(json.dumps(msgs, sort_keys=True).encode()).hexdigest()
-        if ckpt.get(cid) == digest:
+        if ckpt.get(cid) == digest or seen.get(cid) == digest:
             counts["unchanged"] += 1
             continue
         payload = {"conversation_id": cid, "title": conv.get("title"), "update_time": conv.get("update_time"),
@@ -173,14 +240,16 @@ def stage(zip_path: Path, import_id: str, *, root: Optional[Path] = None, limit:
         row = record_source_event(SOURCE, cid, digest, {**pointer, "source_kind": "chatgpt_conversation",
                                                        "import_id": import_id, "message_count": len(msgs)})
         counts["revised" if row.status == "revised" else "created"] += 1
-        quarantine = bool(SECRET_RE.search(" ".join(m["text"] for m in msgs if m["role"] == "user")))
+        quarantine = bool(SECRET_RE.search(" ".join(m["text"] for m in msgs)))
         counts["quarantined"] += quarantine
         _append(manifest, {"cid": cid, "hash": digest, "n": len(msgs), "quarantine": quarantine, "ts": _now(),
                            "ptr": pointer})
-        ckpt[cid] = digest
+        ckpt[cid] = seen[cid] = digest
         if counts["conversations"] % 200 == 0:
             ckpt_path.write_text(json.dumps(ckpt))
+            _save_seen(seen_path, seen)
     ckpt_path.write_text(json.dumps(ckpt))
+    _save_seen(seen_path, seen)
     return counts
 
 
@@ -339,11 +408,12 @@ def triage(llm: "Llm", payload: dict) -> Optional[str]:
 def extract(import_id: str, llm: Optional[Llm] = None, *, root: Optional[Path] = None, limit: Optional[int] = None) -> dict:
     from src.source_events import read_source_event_payload
 
-    work = _private((root or _data_root()) / import_id)
+    work = _work(import_id, root)
     ledger, done_path = work / "ledger.jsonl", work / "extract-done.json"
     done = json.loads(done_path.read_text()) if done_path.is_file() else {}
     llm = llm or default_local_llm()
     counts = {"processed": 0, "skipped_unchanged": 0, "quarantined": 0, "failed": 0, "candidates": 0, "merged": 0}
+    failures: dict = {}                 # attempted and failed on this revision: the only conversations the paid lane may take
     existing = {r["candidate_id"]: r for r in _read_jsonl(ledger)}
     index = [(cid, _norm(r["description"])) for cid, r in existing.items() if r["review"] != "superseded"]
     seen_manifest = {}
@@ -376,6 +446,7 @@ def extract(import_id: str, llm: Optional[Llm] = None, *, root: Optional[Path] =
             cands = parse_candidates(reply)
         if cands is None:
             counts["failed"] += 1       # retried on the next run, never guessed
+            failures[cid] = f"{rec['hash']}|{PROMPT_VERSION}"
             continue
         ids = {m["id"][:8]: m["id"] for m in payload["messages"]}
         new_ids = {_row(import_id, cid, c, rec["hash"])["candidate_id"] for c in cands}
@@ -403,6 +474,7 @@ def extract(import_id: str, llm: Optional[Llm] = None, *, root: Optional[Path] =
         if counts["processed"] % 25 == 0:
             done_path.write_text(json.dumps(done))
     done_path.write_text(json.dumps(done))
+    _note_attempts(work, "extract", failures)
     return counts
 
 
@@ -491,7 +563,7 @@ def _review_batch(llm: Llm, batch: list[dict], known: list[str], depth: int = 0)
 
 def review(import_id: str, llm: Optional[Llm] = None, *, root: Optional[Path] = None,
            inv: Optional[Callable[[str], list[str]]] = None) -> dict:
-    work = _private((root or _data_root()) / import_id)
+    work = _work(import_id, root)
     ledger = work / "ledger.jsonl"
     latest = {r["candidate_id"]: r for r in _read_jsonl(ledger)}
     todo = [r for r in latest.values() if r["review"] == "pending" and r["domain"] != "quarantine"
@@ -536,7 +608,27 @@ def review(import_id: str, llm: Optional[Llm] = None, *, root: Optional[Path] = 
 
 # ---------------------------------------------------------------- gate resolution (owner: few escalations)
 
-PEOPLE_RE = re.compile(r"(?i)\b(my (mother|mum|mam|mom|gran\w*|sister|brother|dad|father)|mother|mum|abi|her art\w*|artwork|paintings?)\b")
+_PEOPLE_BASE = r"my (mother|mum|mam|mom)|mother|mum"        # the owner's mother (owner decision 2026-11-06)
+PEOPLE_RE = re.compile(rf"(?i)\b({_PEOPLE_BASE})\b")
+OTHER_RELATIVE_RE = re.compile(r"(?i)\b(gran\w*|sister|brother|dad|father|aunt|uncle|cousin|niece|nephew|son|daughter|wife|husband|"
+                               r"girlfriend|boyfriend|flatmates?)\b")      # any other relative goes to the human gate
+
+
+def people_re(root: Optional[Path] = None) -> "re.Pattern":
+    """The people wing covers only the people in the 2026-11-06 decision; names beyond the mother come from the lab-private
+    `people.json` beside the ingestion data (never from the repository)."""
+    names: list = []
+    try:
+        data = json.loads(((root or _data_root()) / "people.json").read_text(encoding="utf-8"))
+        data = data.get("names") if isinstance(data, dict) else data
+        names = [n.strip() for n in data if isinstance(n, str) and 2 <= len(n.strip()) <= 40] if isinstance(data, list) else []
+    except (OSError, ValueError):
+        pass
+    if not names:
+        return PEOPLE_RE
+    return re.compile(rf"(?i)\b({_PEOPLE_BASE}|{'|'.join(re.escape(n) for n in names)})\b")
+
+
 ESCALATE_RE = re.compile(r"(?i)\b(password|passcode|api[- ]?key|access token|credential\w*|bank (account|details)|sort code|card number|"
                          r"passport|payment details|crypto wallet|delete (all|the) |irreversible)\b")
 WING_HINTS = (("career", r"\b(job|role|cv|interview|recruiter|employer|salary|apply|applied|application|studentship)\b"),
@@ -547,9 +639,9 @@ WING_HINTS = (("career", r"\b(job|role|cv|interview|recruiter|employer|salary|ap
 GATE_SYSTEM = _lib.text("chatgpt/gate")
 
 
-def wing_for(r: dict) -> Optional[str]:
+def wing_for(r: dict, people: "re.Pattern" = PEOPLE_RE) -> Optional[str]:
     d = r["description"]
-    if PEOPLE_RE.search(d):
+    if people.search(d):
         return "people"
     if r["domain"] == "neutral":
         for name, rx in WING_HINTS:
@@ -562,26 +654,31 @@ def resolve_gates(import_id: str, llm: Optional[Llm] = None, *, root: Optional[P
                   inv: Optional[Callable[[str], list[str]]] = None) -> dict:
     """A context-aware agent (local-strong with the repo inventory) resolves human_gate rows.  The owner is asked only for
     credential/financial/destructive matters (ESCALATE_RE).  Accepted rows remain PROPOSALS for each repo's own review lane."""
-    work = _private((root or _data_root()) / import_id)
+    work = _work(import_id, root)
     ledger = work / "ledger.jsonl"
     latest = {r["candidate_id"]: r for r in _read_jsonl(ledger)}
     todo = [r for r in latest.values() if r["review"] == "human_gate" and r.get("prompt") == PROMPT_VERSION and not r.get("gate_resolved")]
     counts = {"accepted": 0, "rejected": 0, "people_wing": 0, "escalated": 0, "failed": 0}
     llm = llm or default_strong_llm()
     inv = inv or (lambda d: inventory(d, root))
+    people = people_re(root)
     rest = []
     for r in todo:
-        if ESCALATE_RE.search(r["description"]):
-            _append(ledger, {**r, "gate_resolved": True, "review_rationale": "owner: credential/financial/destructive", "ts": _now()})
-            counts["escalated"] += 1
-        elif PEOPLE_RE.search(r["description"]) and r["sensitivity"] != "secret":
-            _append(ledger, {**r, "domain": "misumi", "wing": "people", "review": "accepted_candidate", "gate_resolved": True,
-                             "proposed_destination": "household/people (private store)", "active": True, "ts": _now()})
-            counts["people_wing"] += 1
-        elif r["sensitivity"] in ("secret", "restricted") and r["speaker_basis"] != "user_first_person":
+        if r["sensitivity"] in ("secret", "restricted") and r["speaker_basis"] != "user_first_person":
             _append(ledger, {**r, "review": "rejected", "active": False, "gate_resolved": True,
                              "review_rationale": "about another person's matter; source untouched", "ts": _now()})
             counts["rejected"] += 1
+        elif ESCALATE_RE.search(r["description"]):
+            _append(ledger, {**r, "gate_resolved": True, "review_rationale": "owner: credential/financial/destructive", "ts": _now()})
+            counts["escalated"] += 1
+        elif people.search(r["description"]) and r["sensitivity"] != "secret":
+            _append(ledger, {**r, "domain": "misumi", "wing": "people", "review": "accepted_candidate", "gate_resolved": True,
+                             "proposed_destination": "household/people (private store)", "active": True, "ts": _now()})
+            counts["people_wing"] += 1
+        elif OTHER_RELATIVE_RE.search(r["description"]):
+            _append(ledger, {**r, "gate_resolved": True, "review_rationale": "owner: another relative, outside the people wing",
+                             "ts": _now()})
+            counts["escalated"] += 1
         else:
             rest.append(r)
     by_dom: dict = {}
@@ -610,7 +707,7 @@ def resolve_gates(import_id: str, llm: Optional[Llm] = None, *, root: Optional[P
                     continue
                 ok = d["decision"] == "accept"
                 _append(ledger, {**b, "review": "accepted_candidate" if ok else "rejected", "active": ok, "gate_resolved": True,
-                                 "wing": wing_for(b), "review_rationale": ("gate: " + str(d.get("rationale", "")))[:120], "ts": _now()})
+                                 "wing": wing_for(b, people), "review_rationale": ("gate: " + str(d.get("rationale", "")))[:120], "ts": _now()})
                 counts["accepted" if ok else "rejected"] += 1
     _lib.record("chatgpt/gate", _lib.current_version("chatgpt/gate"), total=sum(counts.values()), ok=counts["accepted"],
                 rejected=counts["rejected"], escalated=counts["escalated"], failed=counts["failed"])
@@ -620,8 +717,8 @@ def resolve_gates(import_id: str, llm: Optional[Llm] = None, *, root: Optional[P
 # ---------------------------------------------------------------- paid-reader escalation (owner-approved, unparseable only)
 
 def unread_cids(import_id: str, *, root: Optional[Path] = None) -> list[str]:
-    """Conversations no local reader managed to parse: never extracted, or top-scored but never strong-read."""
-    work = _private((root or _data_root()) / import_id)
+    """Conversations that every local reader attempted and failed to parse; one that was merely not tried yet never qualifies."""
+    work = _work(import_id, root)
     manifest = {r["cid"]: r for r in _read_jsonl(work / "manifest.jsonl")}
     ex = json.loads((work / "extract-done.json").read_text()) if (work / "extract-done.json").is_file() else {}
     dd = json.loads((work / "deepread-done.json").read_text()) if (work / "deepread-done.json").is_file() else {}
@@ -629,22 +726,33 @@ def unread_cids(import_id: str, *, root: Optional[Path] = None) -> list[str]:
     scores = _load_scan(work)
     cut = _score_cut(scores) if scores else 0
     top = {c for c, s in scores.items() if s["score"] >= cut}
-    out = [c for c, r in manifest.items() if c not in skipped and not r.get("quarantine") and
-           (c not in ex or (c in top and c not in dd))]
+    attempts = _attempts(work)
+    out = []
+    for cid, rec in manifest.items():
+        if cid in skipped or rec.get("quarantine"):
+            continue
+        base = f"{rec['hash']}|{PROMPT_VERSION}"
+        tried = attempts.get(cid, {})
+        if ex.get(cid) == base or tried.get("extract") != base:
+            continue                                   # a local reader read it, or the baseline reader has not failed on it
+        if cid in top and (dd.get(cid) == f"{base}|{DEEP_VERSION}" or tried.get("deepread") != f"{base}|{DEEP_VERSION}"):
+            continue                                   # the strong reader applies to it and has not failed on it either
+        out.append(cid)
     return sorted(out)
 
 
 def export_unread(import_id: str, outdir: str, *, root: Optional[Path] = None) -> dict:
     """Write {system,user} prompt files for the escalation lane.  Private: the caller owns the destination directory."""
     from src.source_events import read_source_event_payload
-    work = _private((root or _data_root()) / import_id)
+    work = _work(import_id, root)
     manifest = {r["cid"]: r for r in _read_jsonl(work / "manifest.jsonl")}
     out = _private(Path(outdir))
     n = 0
     for cid in unread_cids(import_id, root=root):
         payload = read_source_event_payload(manifest[cid]["ptr"]) if "ptr" in manifest[cid] else None
-        if isinstance(payload, dict):
-            (out / f"{cid}.json").write_text(json.dumps({"system": EXTRACT_SYSTEM + READER_ADDENDUM, "user": _render(payload)}))
+        if isinstance(payload, dict) and SAFE_CID.fullmatch(cid):
+            (out / f"{cid}.json").write_text(json.dumps({"system": EXTRACT_SYSTEM + READER_ADDENDUM, "user": _render(payload),
+                                                         "conv_hash": manifest[cid]["hash"], "prompt": PROMPT_VERSION}))
             n += 1
     return {"exported": n}
 
@@ -652,13 +760,21 @@ def export_unread(import_id: str, outdir: str, *, root: Optional[Path] = None) -
 def import_replies(import_id: str, indir: str, reader: str, *, root: Optional[Path] = None) -> dict:
     """Ingest escalation-lane replies through the same parse, backstop and supersession path as the local strong reader."""
     from src.source_events import read_source_event_payload
-    work = _private((root or _data_root()) / import_id)
+    work = _work(import_id, root)
     ledger = work / "ledger.jsonl"
     manifest = {r["cid"]: r for r in _read_jsonl(work / "manifest.jsonl")}
-    counts = {"read": 0, "candidates": 0, "failed": 0}
+    counts = {"read": 0, "candidates": 0, "failed": 0, "rejected": 0}
     for f in sorted(Path(indir).glob("*.reply")):
         cid = f.stem
         rec = manifest.get(cid)
+        try:
+            sent = json.loads((Path(indir) / f"{cid}.json").read_text(encoding="utf-8"))   # the prompt file this reply answers
+        except (OSError, ValueError):
+            sent = {}
+        if (not SAFE_CID.fullmatch(cid) or rec is None or not isinstance(sent, dict)
+                or sent.get("conv_hash") != rec["hash"] or sent.get("prompt") != PROMPT_VERSION):
+            counts["rejected"] += 1                    # another revision or prompt version, or an unknown conversation
+            continue
         payload = read_source_event_payload(rec["ptr"]) if rec and "ptr" in rec else None
         cands = parse_candidates(f.read_text(encoding="utf-8", errors="replace")) if isinstance(payload, dict) else None
         if cands is None:
@@ -688,28 +804,57 @@ def import_replies(import_id: str, indir: str, reader: str, *, root: Optional[Pa
 
 # ---------------------------------------------------------------- handoff + report
 
+DESTINATIONS = ("misumi-review", "obsidian-phd-review", "odysseus-review", "misumi-people-wing", "neutral-wing")
+
+
+def _destination(r: dict) -> str:
+    """The outbox destination is one of a fixed set, never model-written text."""
+    if r.get("wing") == "people":
+        return "misumi-people-wing"
+    return {"misumi": "misumi-review", "obsidian-phd": "obsidian-phd-review", "odysseus": "odysseus-review"}.get(r["domain"], "neutral-wing")
+
+
 def handoff(import_id: str, *, root: Optional[Path] = None) -> dict:
-    """Pointer-only outbox per owning domain; the owning repository's review lane decides.  Writes nothing canonical."""
-    work = _private((root or _data_root()) / import_id)
+    """Pointer-only outbox per owning domain; the owning repository's review lane decides.  Writes nothing canonical.
+
+    A candidate is emitted again when its review state or owning lane changes, and a withdrawal pointer is emitted when a
+    candidate that was handed off stops being eligible (rejected, superseded, deactivated or from an older prompt)."""
+    work = _work(import_id, root)
     out = _private(work / "handoff")
     latest = {r["candidate_id"]: r for r in _read_jsonl(work / "ledger.jsonl")}
-    emitted = {(p.stem, rec["candidate_id"]) for p in out.glob("*.jsonl") for rec in _read_jsonl(p)}
+    history = sorted(((rec, p.stem) for p in sorted(out.glob("*.jsonl")) for rec in _read_jsonl(p)), key=lambda pair: str(pair[0].get("ts", "")))
+    current: dict = {}                       # candidate_id -> (lane, state) last handed off, None once withdrawn
+    for rec, lane in history:
+        current[rec["candidate_id"]] = None if rec.get("withdrawn") else (lane, rec["state"])
     stem = lambda r: f"{r['domain']}-{r['wing']}" if r.get("wing") else r["domain"]
     counts: dict[str, int] = {}
+
+    def withdraw(candidate_id: str, lane: str, reason: str) -> None:
+        _append(out / f"{lane}.jsonl", {"candidate_id": candidate_id, "withdrawn": True, "state": reason, "ts": _now()})
+        counts["withdrawn"] = counts.get("withdrawn", 0) + 1
+        current[candidate_id] = None
+
     for r in latest.values():
-        if r["review"] not in ("accepted_candidate", "human_gate") or not r["active"] or r.get("prompt") != PROMPT_VERSION:
+        cid, handed = r["candidate_id"], current.get(r["candidate_id"])
+        eligible = r["review"] in ("accepted_candidate", "human_gate") and r["active"] and r.get("prompt") == PROMPT_VERSION
+        if not eligible:
+            if handed:
+                withdraw(cid, handed[0], r["review"] if r["review"] != "pending" else "inactive")
             continue
-        if (stem(r), r["candidate_id"]) in emitted:
+        if handed == (stem(r), r["review"]):
             continue
-        _append(out / f"{stem(r)}.jsonl", {"candidate_id": r["candidate_id"], "source_refs": r["source_refs"][:4],
-                                            "destination": r["proposed_destination"], "state": r["review"],
+        if handed and handed[0] != stem(r):
+            withdraw(cid, handed[0], "moved")
+        _append(out / f"{stem(r)}.jsonl", {"candidate_id": cid, "source_refs": r["source_refs"][:4],
+                                            "destination": _destination(r), "state": r["review"],
                                             "wing": r.get("wing"), "needs_human": r["review"] == "human_gate", "ts": _now()})
+        current[cid] = (stem(r), r["review"])
         counts[stem(r)] = counts.get(stem(r), 0) + 1
     return counts
 
 
 def report(import_id: str, *, root: Optional[Path] = None) -> dict:
-    work = (root or _data_root()) / import_id
+    work = _work(import_id, root, create=False)
     latest = {r["candidate_id"]: r for r in _read_jsonl(work / "ledger.jsonl")}
     rows = list(latest.values())
     by = lambda key: {k: sum(1 for r in rows if r[key] == k) for k in sorted({r[key] for r in rows})}
@@ -821,7 +966,7 @@ def digest(import_id: str, *, root: Optional[Path] = None, threshold: float = 0.
     """Private, grep-able review views.  Owner priority first: PREFERENCES, then recurring QUESTIONS, then everything else.
 
     digest-top.md = short 'start here' (preferences, top items, recurring questions); digest.md = the full grouped view."""
-    work = _private((root or _data_root()) / import_id)
+    work = _work(import_id, root)
     latest = {r["candidate_id"]: r for r in _read_jsonl(work / "ledger.jsonl")}
     live = [r for r in latest.values() if r["active"] and r["review"] != "superseded" and r["domain"] != "quarantine"
             and r.get("prompt") == PROMPT_VERSION]
@@ -881,7 +1026,7 @@ def retriage(import_id: str, llm: Optional[Llm] = None, *, root: Optional[Path] 
     Lets a triage-rule change take effect without re-extracting everything; the audit trail stays in triage.jsonl."""
     from src.source_events import read_source_event_payload
 
-    work = _private((root or _data_root()) / import_id)
+    work = _work(import_id, root)
     ledger = work / "ledger.jsonl"
     latest = {r["candidate_id"]: r for r in _read_jsonl(ledger)}
     convs: dict[str, list[dict]] = {}
@@ -912,7 +1057,7 @@ def refilter(import_id: str, *, root: Optional[Path] = None) -> dict:
     """Deterministic, idempotent pass over still-pending rows: apply the current backstops and the per-conversation cap.
 
     Never touches reviewed rows; superseded/denied rows stay in the ledger as an audit trail, just inactive."""
-    work = _private((root or _data_root()) / import_id)
+    work = _work(import_id, root)
     ledger = work / "ledger.jsonl"
     latest = {r["candidate_id"]: r for r in _read_jsonl(ledger)}
     pending = [r for r in latest.values() if r["review"] == "pending" and r.get("prompt") == PROMPT_VERSION
@@ -941,7 +1086,7 @@ def rescreen(import_id: str, *, root: Optional[Path] = None) -> dict:
 
     Third-person or transient rows are rejected (derived row suppressed, source untouched); newly sensitive rows move to the
     human gate.  Idempotent: a row already rejected or gated is left alone."""
-    work = _private((root or _data_root()) / import_id)
+    work = _work(import_id, root)
     ledger = work / "ledger.jsonl"
     latest = {r["candidate_id"]: r for r in _read_jsonl(ledger)}
     counts = {"rejected": 0, "gated": 0}
@@ -994,7 +1139,7 @@ def enrich(import_id: str, llm: Optional[Llm] = None, *, root: Optional[Path] = 
     or handed off); the digest groups the recurring ones."""
     from src.source_events import read_source_event_payload
 
-    work = _private((root or _data_root()) / import_id)
+    work = _work(import_id, root)
     ledger, done_path = work / "ledger.jsonl", work / "enrich-done.json"
     done = json.loads(done_path.read_text()) if done_path.is_file() else {}
     extract_done_path = work / "extract-done.json"
@@ -1119,7 +1264,7 @@ def build_lexicon(import_id: str, *, root: Optional[Path] = None, min_pos: int =
     import math
     from src.source_events import read_source_event_payload
 
-    work = _private((root or _data_root()) / import_id)
+    work = _work(import_id, root)
     rows = _read_jsonl(work / "ledger.jsonl")
     latest = {r["candidate_id"]: r for r in rows}
     kept = {r["conversation_id"] for r in latest.values()
@@ -1163,7 +1308,7 @@ def scan(import_id: str, *, root: Optional[Path] = None) -> dict:
     """Deterministic, model-free priority score per conversation: core-language hits + preference/decision markers + questions."""
     from src.source_events import read_source_event_payload
 
-    work = _private((root or _data_root()) / import_id)
+    work = _work(import_id, root)
     lex_path = work / "lexicon.json"
     lex = json.loads(lex_path.read_text())["terms"] if lex_path.is_file() else {}
     label = {r["cid"]: r["purpose"] for r in _read_jsonl(work / "triage.jsonl")}
@@ -1206,7 +1351,7 @@ def deepread(import_id: str, llm: Optional[Llm] = None, *, root: Optional[Path] 
     supersede the baseline reader's non-enrich rows for that conversation.  Resumable and idempotent."""
     from src.source_events import read_source_event_payload
 
-    work = _private((root or _data_root()) / import_id)
+    work = _work(import_id, root)
     ledger, done_path = work / "ledger.jsonl", work / "deepread-done.json"
     done = json.loads(done_path.read_text()) if done_path.is_file() else {}
     scores = _load_scan(work)
@@ -1215,6 +1360,7 @@ def deepread(import_id: str, llm: Optional[Llm] = None, *, root: Optional[Path] 
     order = [c for c, s in sorted(scores.items(), key=lambda kv: -kv[1]["score"]) if s["score"] >= cut and c in manifest]
     llm = llm or strong_llm()
     counts = {"candidates_in_scope": len(order), "read": 0, "candidates": 0, "superseded_rows": 0, "failed": 0}
+    failures: dict = {}
     for cid in order:
         if counts["read"] >= max_conversations:
             break
@@ -1229,6 +1375,7 @@ def deepread(import_id: str, llm: Optional[Llm] = None, *, root: Optional[Path] 
         cands = parse_candidates(llm(EXTRACT_SYSTEM + READER_ADDENDUM, _render(payload)))
         if cands is None:
             counts["failed"] += 1
+            failures[cid] = key
             continue                           # retried next run, never guessed
         ids = {m["id"][:8]: m["id"] for m in payload["messages"]}
         latest = {r["candidate_id"]: r for r in _read_jsonl(ledger)}
@@ -1248,6 +1395,7 @@ def deepread(import_id: str, llm: Optional[Llm] = None, *, root: Optional[Path] 
         if counts["read"] % 10 == 0:
             done_path.write_text(json.dumps(done))
     done_path.write_text(json.dumps(done))
+    _note_attempts(work, "deepread", failures)
     _lib.record("chatgpt/extract", _lib.current_version("chatgpt/extract"), total=counts["read"] + counts["failed"], ok=counts["read"],
                 failed=counts["failed"])
     return counts
@@ -1300,10 +1448,16 @@ def _main(argv: Optional[list[str]] = None) -> int:
     if a.command == "gate":
         print(json.dumps({"ok": True, **gate_status()}))
         return 0
-    if a.command in ("run", "stage", "extract") and not a.synthetic and not gate_status()["gate_a"]:
+    if not valid_import_id(a.import_id, a.synthetic):
+        print(json.dumps({"ok": False, "error": "invalid import id"}))
+        return 2
+    if not a.synthetic and not gate_status()["gate_a"]:       # every command that reads staged data
         print(json.dumps({"ok": False, "error": "Gate A not recorded: real archives are refused", **gate_status()}))
         return 2
+    lock = contextlib.ExitStack()
     try:
+        if a.command != "report":
+            lock.enter_context(_import_lock(a.import_id))        # one process per import
         if a.command == "run":
             result = run_all(Path(a.zip), a.import_id, limit=a.limit, deep=a.deep)
         elif a.command == "stage":
@@ -1338,9 +1492,11 @@ def _main(argv: Optional[list[str]] = None) -> int:
             result = refilter(a.import_id)
         else:
             result = report(a.import_id)
-    except Exception as exc:       # counts and the exception type only; never echo export content
-        print(json.dumps({"ok": False, "error": type(exc).__name__ + ": " + str(exc)[:200]}))
+    except Exception as exc:       # the exception type only; never echo export content
+        print(json.dumps({"ok": False, "error": type(exc).__name__}))
         return 1
+    finally:
+        lock.close()
     print(json.dumps({"ok": True, **result}, sort_keys=True, separators=(",", ":")))
     return 0
 
