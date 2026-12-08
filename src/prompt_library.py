@@ -157,7 +157,7 @@ def lint() -> list[str]:
 
 
 def cycle() -> dict:
-    """The routine improvement pass: health, weak prompts needing an agent-drafted child, and children ready to promote."""
+    """The routine improvement pass: health, weak prompts needing an agent-drafted child, and children with recorded outcomes, for `promote` to compare."""
     ready = []
     for pid, by_v in summary().items():
         for v in versions(pid):
