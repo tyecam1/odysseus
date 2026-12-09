@@ -3,7 +3,7 @@ artifact_type: agent-task
 task_schema: agent-task/v2
 task_id: 2026-11-26-zotero-read-snapshot
 title: "Zotero read-only snapshot on the lab so literature work stops waiting on a live Zotero"
-status: ready
+status: done
 priority: high
 task_type: implementation
 created_by: operator-directed-claude-code
@@ -47,6 +47,13 @@ verification_evidence:
     commit_sha: "b0769e7236f7db7c58fe3993092ba788c6db9824"
     ref: "lab /tmp/debtsuites-20261207/b0769e7236.log: 10994 passed, 0 failed; published as PR #366"
     verified_by: "controller (claude-opus-5-5), 2026-12-07: full pytest suite on the lab in a throwaway worktree at exactly this commit"
+review_evidence:
+  - verdict: "approve"
+    reviewer_provider: "claude-opus-5-5"
+    ref: "Opus decision 2026-12-08 on PR #366 head 8ff7d06a (Codex gpt-6.2-sol delivery b0769e72 plus the retention fix from the Opus spec, which Sol checked): INDEPENDENT REVIEW APPROVE, cross-family; Sol CHANGES_REQUIRED adjudicated non-blocking."
+acceptance_evidence:
+  - "Opus acceptance decision 2026-12-09 (claude-opus-5-5, AGENTS.md Decision authority): ACCEPT_WITH_FOLLOWUP."
+  - "PR #366 merge ad4b7f82777f5b6700641949ba1950ea3a37bc29 (head 8ff7d06a): read-only open, manifest digest, stale/missing/tampered refusal, write and legacy gates unchanged (tests); stdlib only; five-card dry run and protected_handoff in the result doc; full suite 10994 passed on b0769e72 and 11135 on dev decb54ac containing the merge; author Codex gpt-6.2-sol, reviewer claude-opus-5-5 APPROVE. - accepted scope: the delivered snapshot tooling, suite-verified; live acceptance (three PhD review cards) stays open, tracked in Follow-up below."
 ---
 
 ## Plan (written 2026-11-26 by the controller; step 0 is to verify it against HEAD)
@@ -98,3 +105,8 @@ Tests over a fixture library: read-only (a write attempt fails), the snapshot ha
 - Priority order is the only ordering. Do not add deadlines, time-boxes or concurrency caps of your own.
 - Never touch owner approval, delegation or card-approval code paths except where this card names them, and never widen what a model may approve.
 - Record the actual model used in every verification record.
+
+## Follow-up (2026-12-09)
+
+- Live acceptance runs the three feasible PhD review cards after the owner's first zotero.sqlite copy is published.
+- Next touch: map the thesis type; catch ValueError per directory in `_prune`; keep retention at or above the max age; drop the stale 'full-suite verification gate remains open' sentence.

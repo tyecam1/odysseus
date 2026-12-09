@@ -3,7 +3,7 @@ artifact_type: agent-task
 task_schema: agent-task/v2
 task_id: 2026-11-26-model-lane-refinements
 title: "Model-lane refinements from the Opus use-case review: contract reconciliation, expiring-allowance rule and GLM write-qualification plan"
-status: ready
+status: done
 priority: high
 task_type: design-and-staged-implementation
 created_by: operator-directed-claude-code
@@ -50,6 +50,13 @@ verification_evidence:
     commit_sha: "29282ffe836d46f1e8eba2211d4c0788bbebdb15"
     ref: "lab /tmp/debtsuites-20261207/29282ffe83.log: 10994 passed, 0 failed; published as PR #350"
     verified_by: "controller (claude-opus-5-5), 2026-12-07: full pytest suite on the lab in a throwaway worktree at exactly this commit"
+review_evidence:
+  - verdict: "approve"
+    reviewer_provider: "claude-opus-5-5"
+    ref: "Opus decision 2026-12-08 on PR #350 head ca81ce1f (Codex gpt-6.2-sol delivery 29282ffe plus F4 commits applied to the Opus spec and checked by Sol): MERGE on the merits, recorded as approve; Sol P1 malformed patch not real (git apply --check passes), P1 authority fixed by F4, docs guard clean. Under AGENTS.md Decision authority (2026-12-02) the Opus decision on the Sol-checked head is the cross-family approval."
+acceptance_evidence:
+  - "Opus acceptance decision 2026-12-09 (claude-opus-5-5, AGENTS.md Decision authority): ACCEPT_WITH_FOLLOWUP."
+  - "PR #350 merge 6e5b49849bc9113c33a4c033711a1bb9ee7af232 (head ca81ce1f): live-line findings, no config/src change, three patches apply cleanly with replay plans, full suite 10994 passed on 29282ffe and docs-policy test green on dev plus head; author resolver-reported gpt-6.2-sol, reviewer claude-opus-5-5."
 ---
 
 ## Plan (written 2026-11-26 by the controller; step 0 is to verify it against HEAD)
@@ -88,3 +95,8 @@ Written rules that match the owner's current standing rules, a staged and replay
 - No new accounts, credentials, API keys, paid services, third-party dependencies or external writes. If a stage needs one, stop and leave a precise owner debt (`protected_handoff`); never work around it.
 - Priority order is the only ordering. Do not add deadlines, time-boxes or concurrency caps of your own.
 - Record the actual model used in every verification record. Only the newest version of any model is called; never pin one.
+
+## Follow-up (2026-12-09)
+
+- The pilot question is not an owner decision under Decision authority: the 12-task GLM write pilot runs under 2026-11-09-qualify-glm-and-glm-flash-on-lab-odysseus once GLM currency is attested.
+- Re-run `git apply --check` on dev before any patch is used.

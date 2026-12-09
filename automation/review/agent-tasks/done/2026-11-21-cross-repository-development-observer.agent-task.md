@@ -3,7 +3,7 @@ artifact_type: agent-task
 task_schema: agent-task/v2
 task_id: 2026-11-21-cross-repository-development-observer
 title: "Deploy an evidence-linked cross-repository development observer"
-status: ready
+status: done
 priority: high
 task_type: reliability-observability-evaluation
 created_by: operator-directed-chatgpt
@@ -63,6 +63,13 @@ verification_evidence:
     commit_sha: "e3ea46e082f38ddb8cf6553c985a97fa2432c0cf"
     ref: "docs-only commit: git diff --check clean; 20 relative links resolve at this commit (lab, 2026-12-07)"
     verified_by: "controller (claude-opus-5-5), deterministic check on the lab"
+review_evidence:
+  - verdict: "approve"
+    reviewer_provider: "claude-opus-5-5"
+    ref: "Opus decision 2026-12-08 on PR #365 head 203012d3 (Codex delivery e3ea46e0 plus F1): INDEPENDENT REVIEW APPROVE; Opus 2026-11-28 APPROVE_WITH_CONDITIONS on a6f5d34c (PR #309), receipt REVIEW-opus-4debts-20261128.md."
+acceptance_evidence:
+  - "Opus acceptance decision 2026-12-09 (claude-opus-5-5, AGENTS.md Decision authority): ACCEPT_WITH_FOLLOWUP."
+  - "PR #309 merge ff2c72f30a7f6c7031ce2099f286eec18df83c7c (Stage 0 report, lab a6f5d34c) and PR #365 merge 4f7080e0230d3ed1b509fbf3ef033cac3cb61326 (head 203012d3): source-linked inventory, backlog and 15-episode retrospective; stopped at Stage 0 under the card's data-sufficiency rule with missing joins and remediation named; author Codex gpt-6.2-sol, reviewer claude-opus-5-5."
 ---
 
 ## Plan (drafted 2026-11-26 by GLM-5.3, same-family GLM and not a verdict; step 0 is to verify it against HEAD)
@@ -149,4 +156,9 @@ The design must explicitly distinguish observation, plausible explanation, verif
 - **independent review + verification evidence** (by claude-opus-5-5 via controller, read-only, 2026-11-28): claude-opus-5.5 reviewed lab commit a6f5d34c (merged PR #309): **APPROVE_WITH_CONDITIONS** — docs-only, in scope, read-only discipline in the reproduction SQL (`mode=ro`, `query_only`, ROLLBACK), secrets excluded; figures internally consistent but unverified against live state. Condition recorded: the earlier GLM-5.3 APPROVE existed only as PR-body text with no durable receipt; this receipt now provides one. Card acceptance stays open per its own deferral rules.
 - Commit: `a6f5d34c`
 - Full findings: `automation/review/agent-tasks/review-receipts/REVIEW-opus-4debts-20261128.md` (Opus 5.5).
-- Owner acceptance of this card remains a separate human gate; nothing here closes it.
+- Acceptance of this card is decided under AGENTS.md "Decision authority" (2026-12-02): the Opus acceptance decision of 2026-12-09 accepted it, with the follow-ups recorded above.
+
+## Follow-up (2026-12-09)
+
+- Stages 1-3 start only after receipts carry task revision, review id, test-run id and evidence revision; that binding belongs to 2026-11-04-bounded-verification-convergence.
+- The f6ce2140/6ee3d361 debts (that execution's admission equals its finalisation, nothing committed; 6ee3d361 edits other cards) appear mis-attributed only as a proposal: record the execution's ledger row (admission and finalisation at the same head, no commit between) and the 6ee3d361 diff at result_path, and retire the debts in a following decision once that basis is in the record.

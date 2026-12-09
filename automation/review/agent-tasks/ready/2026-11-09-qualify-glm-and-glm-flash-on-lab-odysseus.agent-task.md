@@ -78,6 +78,10 @@ verification_evidence:
     commit_sha: "1349b85daa886c25f0b3235b3561a3518405d653"
     ref: "docs-only commit: git diff --check clean; 2 relative links resolve at this commit (lab, 2026-12-07)"
     verified_by: "controller (claude-opus-5-5), deterministic check on the lab"
+review_evidence:
+  - verdict: "approve"
+    reviewer_provider: "claude-opus-5-5"
+    ref: "Scoped: Opus decision 2026-12-07 on PR #363 head 097051f0 (Codex delivery 1349b85d): INDEPENDENT REVIEW APPROVE_AFTER_FIX; three fixes applied at 843f847f; Sol APPROVE. Condition satisfied: fixes 843f847f Sol-approved - chain complete under AGENTS.md Decision authority, recorded as approve."
 ---
 
 ## Plan (drafted 2026-11-26 by GLM-5.3, same-family GLM and not a verdict; step 0 is to verify it against HEAD)
@@ -132,3 +136,9 @@ verification_evidence:
 - Commit: `d7304448`
 - Full findings: `automation/review/agent-tasks/review-receipts/REVIEW-opus-4debts-20261128.md` (Opus 5.5).
 - Owner acceptance of this card remains a separate human gate; nothing here closes it.
+
+## Progress check (2026-12-09, Opus acceptance decision: NOT YET)
+
+- Delivered so far: PR #363 merge a764c3a427982c09c2f11102a2fa21fa861f96ab (head 843f847f): standard GLM advisory admitted (glm-5.3 attested, aa8688bf); Codex stays the default.
+- Unmet done-when criteria: sentinel prompt with checked exit code and verified model identity for Flash (no glm-flash result in the ledger); the currency gate for both models (the wrapper defaults to glm-5.3 while the public catalogue lists GLM-5.4 and GLM-5.3-Flash).
+- Smallest next step (this is what the card's next dispatch does): one lab dispatch with working transport: read the launcher-owned authenticated catalogue; run exact-input sentinel and /api/estate/run canaries for the newest standard GLM and Flash; if both pass, open a governed config PR qualifying them for read-only roles. The 12-task write-mode and quota-only failover pilot (card 2026-11-26-model-lane-refinements) then runs under this card; the chain decides it, not the owner.

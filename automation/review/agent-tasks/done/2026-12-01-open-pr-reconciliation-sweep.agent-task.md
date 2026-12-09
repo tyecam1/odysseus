@@ -3,7 +3,7 @@ artifact_type: agent-task
 task_schema: agent-task/v2
 task_id: 2026-12-01-open-pr-reconciliation-sweep
 title: "Reconcile the open-PR backlog: triage, fix-round dispatch, and close-or-merge recommendations for every open PR"
-status: ready
+status: done
 priority: high
 task_type: implementation
 created_by: operator-directed-claude-code
@@ -37,6 +37,8 @@ denied_paths:
   - "**/*token*"
   - "**/*password*"
 result_path: automation/review/2026-12-01-open-pr-reconciliation.md
+acceptance_evidence:
+  - "Closed as superseded 2026-12-09 (claude-opus-5-5, AGENTS.md Decision authority). Deliveries #358 (lab 4c0d6643, run 341d6410), #370 and #373 (lab 6e628b5b, run b2551245) closed unmerged: a public cross-repository snapshot needed private PhD details (#374, merge 7a21b175181e6ed926a84a0c7e878f8e4309e17f). Live PR state, per-PR Sol verdicts and the Opus decisions of 7-9 Dec superseded its dispositions. Verification debts of 6e628b5b and 4c0d6643 retired as superseded; both commits stay on the lab. Head branches deleted. Future sweeps write into the private repository they describe."
 ---
 
 ## Context
