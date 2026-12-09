@@ -53,7 +53,7 @@ review_evidence:
     ref: "Opus decision 2026-12-08 on PR #366 head 8ff7d06a (Codex gpt-6.2-sol delivery b0769e72 plus the retention fix from the Opus spec, which Sol checked): INDEPENDENT REVIEW APPROVE, cross-family; Sol CHANGES_REQUIRED adjudicated non-blocking."
 acceptance_evidence:
   - "Opus acceptance decision 2026-12-09 (claude-opus-5-5, AGENTS.md Decision authority): ACCEPT_WITH_FOLLOWUP."
-  - "PR #366 merge ad4b7f82777f5b6700641949ba1950ea3a37bc29 (head 8ff7d06a): read-only open, manifest digest, stale/missing/tampered refusal, write and legacy gates unchanged (tests); stdlib only; five-card dry run and protected_handoff in the result doc; full suite 10994 passed on b0769e72 and 11135 on dev decb54ac containing the merge; author Codex gpt-6.2-sol, reviewer claude-opus-5-5 APPROVE."
+  - "PR #366 merge ad4b7f82777f5b6700641949ba1950ea3a37bc29 (head 8ff7d06a): read-only open, manifest digest, stale/missing/tampered refusal, write and legacy gates unchanged (tests); stdlib only; five-card dry run and protected_handoff in the result doc; full suite 10994 passed on b0769e72 and 11135 on dev decb54ac containing the merge; author Codex gpt-6.2-sol, reviewer claude-opus-5-5 APPROVE. - accepted scope: the delivered snapshot tooling, suite-verified; live acceptance (three PhD review cards) stays open, tracked in Follow-up below."
 ---
 
 ## Plan (written 2026-11-26 by the controller; step 0 is to verify it against HEAD)
