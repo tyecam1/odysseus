@@ -728,6 +728,21 @@ def test_a_failed_write_with_a_dirty_worktree_is_not_auto_recovered(db, queue, m
     assert view["checkpoint"]["lease_release_debt"]
 
 
+def test_an_operator_recovered_lease_clears_the_release_debt(db, queue, monkeypatch):
+    """After the governed operator recovery releases the lease outside the run, no stale debt may remain:
+    `_unsettled` would otherwise block the advisor checkpoint for the rest of the activation."""
+    ref, worker = write_card(queue, monkeypatch)
+    run_id = activate(db)
+    execution_id, view = failed_write(db, worker, run_id, dirty=True)
+    assert view["checkpoint"]["lease_release_debt"]
+    row = lease_of(db, run_id)
+    row.status = "released"
+    db.commit()
+    run = db.get(LazyUsageRun, run_id)
+    assert rt._release_owned_lease(db, run) is True
+    assert run.checkpoint.get("lease") is None and not run.checkpoint.get("lease_release_debt")
+
+
 def test_a_quota_refused_write_is_charged_no_assumed_tokens(db, queue, monkeypatch):
     ref, worker = write_card(queue, monkeypatch)
     run_id = activate(db)
