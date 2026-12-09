@@ -5,6 +5,8 @@ import types
 import importlib.util
 from unittest.mock import MagicMock
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # Importing core.database below runs init_db() at import time, and its default
@@ -69,6 +71,19 @@ if "src.database" not in sys.modules:
 # run (it replaces sys.modules['core.models'] with a MagicMock during
 # collection, which breaks session import in subsequent tests).
 import core.models  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def isolate_lazy_usage_github_reads(monkeypatch):
+    # A persisted activation now schedules a GitHub scan by default. Lifecycle
+    # tests must never query the lab account unless they provide a test source.
+    stage = sys.modules.get("src.merge_evaluation_stage")
+    if stage is not None:
+        def unavailable(*args, **kwargs):
+            raise stage.ObservationError("github_read_unavailable")
+
+        monkeypatch.setattr(stage, "_get", unavailable)
+
 
 def pytest_configure(config):
     """Register the dynamic taxonomy ``sub_*`` markers before collection.

@@ -1,9 +1,10 @@
 """Bounded continuation inside the existing lab service.
 
-There is no automatic activation, scheduler, or task authority here. A run
-advances one owner task through the portfolio, router and EstateExecution
-seams. Sessions passed to public functions must have no pending caller writes;
-each checkpoint is committed before crossing a worker boundary.
+There is no automatic activation or task authority here. A run advances one
+owner task through the portfolio, router and EstateExecution seams. Its
+read-only PR sweep uses the same lifecycle. Sessions passed to public functions
+must have no pending caller writes; checkpoints are committed before crossing
+a worker boundary.
 """
 from __future__ import annotations
 
@@ -23,7 +24,7 @@ from sqlalchemy.exc import IntegrityError
 from core.database import EstateExecution, LazyUsageRun, ParkLease, utcnow_naive
 from scripts import agentic_portfolio as portfolio
 from src import estate_router, estate_write_lane, lazy_usage_development as development, park_lease_ops, zotero_snapshot
-from src import merge_evaluation_stage, merge_evaluator
+from src import merge_evaluation_stage, merge_evaluator, pr_visibility
 from src.delegation_preflight import delegation_preflight
 from src import lazy_usage_coordinator as coordinator
 from src.estate_worker_client import WorkerTransportError, call_worker
@@ -214,6 +215,7 @@ def activate_run(db, owner, repo_scope=None, budget_overrides=None, coordinator=
     scope = list(dict.fromkeys(scope))
     ledger, owed = _inherited_history(db, scope, owner)
     settled = _inherited_settlements(db, scope, owner)
+    pulls = _inherited_pr_visibility(db, scope, owner)
     run = LazyUsageRun(id=str(uuid.uuid4()), state="requested", created_by=owner,
                        initializer=INITIALIZER, repo_scope=scope,
                        budgets=budgets, started_at=utcnow_naive(),
@@ -221,6 +223,7 @@ def activate_run(db, owner, repo_scope=None, budget_overrides=None, coordinator=
                                  "repeated_failures": 0, "last_failure_signature": None},
                        checkpoint={"phase": "idle", "in_flight_execution_id": None,
                                    "owed_reviews": owed, "ledger": ledger, "settled_reviews": settled,
+                                   **({"pull_request_ledger": pulls} if pulls else {}),
                                    "next_action": "refresh_frontier",
                                    **_advisor_start(db, budgets, ledger, owner),
                                    **({"coordinator": coordinator} if coordinator and coordinator.get("enabled") else {})})
@@ -372,6 +375,55 @@ def refresh_frontier(repo_scope):
         warnings.extend(issues)
     return {"roots": roots, "records": records, "unavailable": missing,
             "counts": counts, "warnings": warnings}
+
+
+def queue_listing(run):
+    """Owner queue view. PR-derived cards are visible only through this projection."""
+    if run is None:
+        return {"run_id": None, "records": [], "counts": {}, "unavailable": {}, "warnings": [],
+                "pr_sweep": {}, "pr_inventory": {}, "pull_requests": []}
+    frontier = refresh_frontier(run.repo_scope)
+    checkpoint = run.checkpoint or {}
+    ledger = checkpoint.get("pull_request_ledger") or {}
+    phd = pr_visibility.PHD_REPO
+    known = set()
+    records = []
+    for record in frontier["records"]:
+        if record["repo_id"] == phd:
+            task_id = record.get("task_id")
+            key = task_id.casefold() if isinstance(task_id, str) and task_id else development._task_key(record["ref"])
+            if key in known:
+                continue
+            known.add(key)
+        records.append(record)
+    root = frontier["roots"].get(phd)
+    if root is not None and (ledger.get(phd) or {}).get("pulls"):
+        archive, _ = development.snapshot({phd: root})
+        for card in archive:
+            if card.terminal:
+                task_id = card.meta.get("task_id")
+                known.add(task_id.casefold() if isinstance(task_id, str) and task_id else card.key)
+    now = utcnow_naive().replace(tzinfo=timezone.utc)
+    records.extend(pr_visibility.embedded_queue(ledger, known, now))
+    counts = {repo: dict.fromkeys(buckets, 0) for repo, buckets in frontier["counts"].items()}
+    for record in records:
+        buckets = counts.setdefault(record["repo_id"], {})
+        bucket = record["bucket"]
+        buckets[bucket] = buckets.get(bucket, 0) + 1
+    inventory, pull_requests = {}, []
+    for repo in run.repo_scope:
+        observed = ledger.get(repo, {})
+        pulls = observed.get("pulls", {})
+        stale = pr_visibility.inventory_stale(observed, now)
+        inventory[repo] = {"observed_at": observed.get("observed_at"), "error": observed.get("error"),
+                           "stale": stale, "open_prs": len(pulls)}
+        pull_requests.extend({"repo_id": repo, "inventory_stale": stale, **pr}
+                             for pr in sorted(pulls.values(), key=lambda pr: pr["pull_request"]))
+        if repo == phd:
+            inventory[repo]["card_scans_pending"] = sum("embedded_card_ids" not in pr for pr in pulls.values())
+    return {"run_id": run.id, "records": records, "counts": counts, "unavailable": frontier["unavailable"],
+            "warnings": frontier["warnings"], "pr_sweep": checkpoint.get("pr_sweep") or {},
+            "pr_inventory": inventory, "pull_requests": pull_requests}
 
 
 def _digest(frontier):
@@ -1057,6 +1109,16 @@ def _prior_runs(db, scope, owner=None):
     return [old for old in candidates if set(old.repo_scope or []) & set(scope)][:HISTORY_RUNS]   # newest first
 
 
+def _inherited_pr_visibility(db, scope, owner):
+    visibility = {}
+    for old in _prior_runs(db, scope, owner):
+        ledger = (old.checkpoint or {}).get("pull_request_ledger") or {}
+        for repo in scope:
+            if repo in ledger and repo not in visibility:
+                visibility[repo] = {**ledger[repo], "error": "startup_reconciliation_pending"}
+    return visibility
+
+
 def _stamp(value):
     try:
         return datetime.fromisoformat(str(value).replace("Z", "+00:00")).replace(tzinfo=None)
@@ -1447,8 +1509,36 @@ def request_merge_sweep(db, run_id, owner, sweep_id):
     if not isinstance(sweep_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", sweep_id):
         raise RunError(422, "invalid sweep identifier")
     run = _load(db, run_id, owner)
-    _request_merge_evaluation(run, "sweep:" + sweep_id)
+    _request_merge_evaluation(run, pr_visibility.SWEEP_PREFIX + sweep_id)
     return _save(db, run)
+
+
+def _pr_sweep_due(run, now):
+    checkpoint = run.checkpoint or {}
+    if (run.state not in {"requested", "running", "paused"} or checkpoint.get("pause_reason") == "operator"
+            or checkpoint.get("phase") not in (None, "idle") or checkpoint.get("in_flight_execution_id")
+            or _budget_reason(run, skip_paid=True)):
+        return False
+    if any(key.startswith(pr_visibility.SWEEP_PREFIX) for key in checkpoint.get("merge_evaluation_pending") or []):
+        return False
+    due = _stamp((checkpoint.get("pr_sweep") or {}).get("next_due_at"))
+    return due is None or now >= due
+
+
+def _schedule_pr_sweep(db):
+    # The lifecycle already owns periodic wakes. Claim the first and subsequent
+    # slots on the run row so a restart observes the same pending stage.
+    run = db.query(LazyUsageRun).filter(LazyUsageRun.state.in_(("requested", "running", "paused"))).first()
+    now = utcnow_naive()
+    if run is None or not _pr_sweep_due(run, now):
+        db.commit()
+        return
+    run = _load(db, run.id)
+    if _pr_sweep_due(run, now):
+        stage_id = pr_visibility.PERIODIC_SWEEP_PREFIX + now.strftime("%Y%m%dT%H%M%S%f")
+        _request_merge_evaluation(run, stage_id)
+        _charge(run, tool_calls=1)
+    db.commit()
 
 
 def _merge_cards(repo_scope, ledger, run_id):
@@ -1485,21 +1575,52 @@ def _observe_merge_evaluation(db):
         return
     checkpoint = run.checkpoint or {}
     stage_id = checkpoint["merge_evaluation_pending"][0]
+    periodic = stage_id.startswith(pr_visibility.PERIODIC_SWEEP_PREFIX)
+    if periodic and (run.state in {"stop_requested", "stopping", "stopped"} or
+                     checkpoint.get("pause_reason") == "operator"):
+        # An owner pause retains the committed slot for resume. Stop retires
+        # it without any more observations for that activation.
+        run = _load(db, run.id)
+        if run.state in {"stop_requested", "stopping", "stopped"}:
+            pending = run.checkpoint.get("merge_evaluation_pending") or []
+            _checkpoint(run, merge_evaluation_pending=[key for key in pending if key != stage_id])
+        db.commit()
+        return
     run_id, repo_scope, ledger = run.id, run.repo_scope, checkpoint.get("ledger") or {}
+    sweeping = stage_id.startswith(pr_visibility.SWEEP_PREFIX)
+    prior_pulls = checkpoint.get("pull_request_ledger") or {}
     db.commit()
     try:
         cards = _merge_cards(repo_scope, ledger, run_id)
-        batch = merge_evaluation_stage.evaluate_batch(repo_scope, cards, merge_evaluator.load_policy(), family=_family)
+        policy = merge_evaluator.load_policy()
+        if sweeping:
+            batch, pulls = pr_visibility.observe(repo_scope, cards, policy, prior_pulls, family=_family)
+        else:
+            batch = merge_evaluation_stage.evaluate_batch(repo_scope, cards, policy, family=_family,
+                                                          visibility_ledger=prior_pulls)
     except Exception:
-        log.exception("C1 merge evaluation could not read its inputs")
-        batch = {"mode": "dry-run", "at": utcnow_naive().isoformat() + "+00:00",
-                 "events": [{"repo_id": repo_id, **merge_evaluator.decision("PARK", "evaluation_inputs_unavailable")}
+        log.exception("Merge evaluation could not read its inputs")
+        at = utcnow_naive().isoformat() + "+00:00"
+        reason = "evaluation_inputs_unavailable"
+        batch = {"mode": "dry-run", "at": at,
+                 "events": [{"repo_id": repo_id, **merge_evaluator.decision("PARK", reason)}
                             for repo_id in repo_scope]}
+        pulls = {repo: {**prior_pulls.get(repo, {}), "last_attempt_at": at, "error": reason} for repo in repo_scope}
     run = _load(db, run_id)
     pending = run.checkpoint.get("merge_evaluation_pending") or []
     if stage_id in pending:
         run.checkpoint = merge_evaluation_stage.append_batch(run.checkpoint, stage_id, batch)
         _checkpoint(run, merge_evaluation_pending=[key for key in pending if key != stage_id])
+        if sweeping:
+            sweep = run.checkpoint.get("pr_sweep") or {}
+            at = utcnow_naive().replace(tzinfo=timezone.utc)
+            complete = all(observed.get("error") is None and (repo != pr_visibility.PHD_REPO or
+                           all("embedded_card_ids" in pr for pr in observed["pulls"].values()))
+                           for repo, observed in pulls.items())
+            _checkpoint(run, pull_request_ledger=pulls,
+                        pr_sweep={"stage_id": stage_id, "last_attempt_at": at.isoformat(),
+                                  "last_success_at": at.isoformat() if complete else sweep.get("last_success_at"),
+                                  "next_due_at": (at + pr_visibility.INTERVAL).isoformat()})
     db.commit()
 
 
@@ -2313,6 +2434,7 @@ def lifecycle_tick():
     from core.database import SessionLocal
     db = SessionLocal()
     try:
+        _schedule_pr_sweep(db)
         _observe_merge_evaluation(db)
         # No row means no calls, no frontier scan and no paid work.
         run = db.query(LazyUsageRun).filter(LazyUsageRun.state.notin_(TERMINAL)).first()

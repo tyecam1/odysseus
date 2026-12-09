@@ -3,7 +3,7 @@ import asyncio
 import json
 import os
 import threading
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi import FastAPI, Request
@@ -772,12 +772,13 @@ def test_tranche_end_and_sweep_append_c1_result_once_after_restart(db, frontier,
     assert ended["checkpoint"]["merge_evaluation_pending"] == ["tranche:0"]
     calls = []
 
-    def evaluate(scope, cards, policy, *, family):
+    def evaluate(scope, cards, policy, *, family, **kwargs):
         calls.append((scope, cards))
         return {"mode": "dry-run", "at": "2026-12-02T12:00:00+00:00",
-                "events": [rt.merge_evaluator.decision("PARK", "test_missing_evidence")]}
+                "events": [{"repo_id": "odysseus", **rt.merge_evaluator.decision("PARK", "test_missing_evidence")}]}
 
     monkeypatch.setattr(stage, "evaluate_batch", evaluate)
+    monkeypatch.setattr(stage, "_get", lambda *args, **kwargs: [])
     with cdb.SessionLocal() as restarted:
         rt._observe_merge_evaluation(restarted)
         rt._observe_merge_evaluation(restarted)
@@ -791,3 +792,101 @@ def test_tranche_end_and_sweep_append_c1_result_once_after_restart(db, frontier,
     assert set(checkpoint["merge_ledger"]) == {"tranche:0", "sweep:test-tick"}
     assert checkpoint["merge_evaluation_pending"] == []
     assert checkpoint["merge_ledger"]["tranche:0"]["events"][0]["debt"] == {"reason": "test_missing_evidence"}
+
+
+def test_periodic_sweep_starts_once_respects_pause_and_persists_freshness(db, frontier, monkeypatch):
+    from tests.test_pr_visibility import GitHubReads
+
+    github = GitHubReads()
+    github.open("odysseus", github.pull("odysseus", 17))
+    stage = rt.merge_evaluation_stage
+    monkeypatch.setattr(stage, "_get", github)
+    monkeypatch.setattr(rt, "_refresh_usage", lambda: None)
+    monkeypatch.setattr(rt, "advance", lambda db, run_id: rt.run_dict(db.get(LazyUsageRun, run_id)))
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    monkeypatch.setattr(rt, "utcnow_naive", lambda: now)
+    assert rt.lifecycle_tick() is None
+    assert github.calls == []
+
+    run_id = activate(db)
+    with cdb.SessionLocal() as before_restart:
+        rt._schedule_pr_sweep(before_restart)
+        pending, = before_restart.get(LazyUsageRun, run_id).checkpoint["merge_evaluation_pending"]
+    first = rt.lifecycle_tick()["checkpoint"]
+    sweep = first["pr_sweep"]
+    assert sweep["stage_id"] == pending
+    assert sweep["last_attempt_at"] == sweep["last_success_at"]
+    assert sweep["next_due_at"] == (now + timedelta(hours=6)).replace(tzinfo=timezone.utc).isoformat()
+    assert first["merge_ledger"][sweep["stage_id"]]["events"][0]["pull_request"] == 17
+    assert first["pull_request_ledger"]["odysseus"]["pulls"]["17"]["outcome"] == "delivered-unmerged"
+    assert len(github.calls) == 1
+
+    now += timedelta(hours=6) - timedelta(seconds=1)
+    assert rt.lifecycle_tick()["checkpoint"]["pr_sweep"] == sweep
+    rt.pause_run(db, run_id, "operator")
+    now += timedelta(seconds=1)
+    assert rt.lifecycle_tick()["checkpoint"]["pr_sweep"] == sweep
+    assert len(github.calls) == 1
+
+    rt.resume_run(db, run_id, "operator")
+    github.responses.clear()
+    second = rt.lifecycle_tick()["checkpoint"]
+    assert len(github.calls) == 2
+    assert second["pr_sweep"]["stage_id"] != sweep["stage_id"]
+    assert second["pr_sweep"]["last_success_at"] == sweep["last_success_at"]
+    assert second["pull_request_ledger"]["odysseus"]["error"] == "github_read_unavailable"
+    assert set(second["merge_ledger"]) == {sweep["stage_id"], second["pr_sweep"]["stage_id"]}
+
+    now += timedelta(hours=6)
+    rt._schedule_pr_sweep(db)
+    rt.stop_run(db, run_id, "operator")
+    assert rt.lifecycle_tick() is None and len(github.calls) == 2
+    db.expire_all()
+    assert db.get(LazyUsageRun, run_id).checkpoint["merge_evaluation_pending"] == []
+
+
+def test_owner_queue_lists_pr_cards_once_without_adding_dispatchable_work(db, tmp_path, monkeypatch):
+    from tests.test_merge_evaluator import HEAD
+    from tests.test_pr_visibility import GitHubReads, PHD, QUEUE, file
+
+    github = GitHubReads()
+    files = []
+    for task_id in ("embedded", "canonical", "archived"):
+        blob = github.blob(PHD, f"---\ntask_id: {task_id}\nstatus: ready\n---\nBody.")
+        files.append(file(f"{QUEUE}/ready/{task_id}.md", sha=blob, status="added"))
+    github.open(PHD, github.pull(PHD, 21, files=files))
+    github.tree(PHD, HEAD, files)
+    monkeypatch.setattr(rt.merge_evaluation_stage, "_get", github)
+    root = tmp_path / "phd"
+    for bucket, task_id in (("ready", "canonical"), ("done", "archived")):
+        folder = root / QUEUE / bucket
+        folder.mkdir(parents=True)
+        (folder / (task_id + ".md")).write_text(f"---\ntask_id: {task_id}\nstatus: {bucket}\n---\nBody.")
+    monkeypatch.setattr(rt.portfolio, "resolve_roots", lambda *a: ({PHD: root}, {}))
+    monkeypatch.setattr(rt, "_refresh_usage", lambda: None)
+    monkeypatch.setattr(rt, "advance", lambda db, run_id: rt.run_dict(db.get(LazyUsageRun, run_id)))
+    run_id = activate(db, (PHD,))
+    rt.lifecycle_tick()
+    response = client(["estate:read"]).get("/api/lazy-usage/queue")
+    assert response.status_code == 200
+    queue = response.json()
+    assert queue["run_id"] == run_id and queue["counts"][PHD]["ready"] == 2
+    assert [row["task_id"] for row in queue["records"]] == ["canonical", "embedded"]
+    assert queue["records"][1]["eligible"] == "owner-tap" and queue["records"][1]["pull_request"] == 21
+    assert queue["pull_requests"][0]["outcome"] == "delivered-unmerged"
+    assert queue["pr_inventory"][PHD]["card_scans_pending"] == 0
+    assert [row["task_id"] for row in rt.refresh_frontier([PHD])["records"]] == ["canonical"]
+    assert client(["estate:read"], "other").get("/api/lazy-usage/queue").json()["records"] == []
+    assert client(["chat"]).get("/api/lazy-usage/queue").status_code == 403
+
+    rt.stop_run(db, run_id, "operator")
+    second_run = activate(db, (PHD,))
+    startup = client(["estate:read"]).get("/api/lazy-usage/queue").json()
+    assert startup["run_id"] == second_run
+    assert startup["pr_inventory"][PHD]["error"] == "startup_reconciliation_pending"
+    assert startup["records"][1]["inventory_stale"]
+    github.open(PHD)
+    rt.lifecycle_tick()
+    startup = client(["estate:read"]).get("/api/lazy-usage/queue").json()
+    assert [row["task_id"] for row in startup["records"]] == ["canonical"]
+    assert startup["pull_requests"] == [] and not startup["pr_inventory"][PHD]["stale"]

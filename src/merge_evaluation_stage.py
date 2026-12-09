@@ -88,6 +88,13 @@ def _event(repo_id, pr, outcome, *, task_ref=None):
     return event
 
 
+def park_superseded(event, pr):
+    event.pop("publisher_plan", None)
+    event.update(evaluator.decision("PARK", "superseded_closure_requires_authority"),
+                 sweep_classification="superseded",
+                 landed_content={"head_sha": pr["head_sha"], "base_sha": pr["base_sha"]})
+
+
 def _matches_pull(card, pr, repository, unique_head):
     claims = [card[key] for key in ("linked_pr", "pull_request_url") if card.get(key)]
     if claims:
@@ -97,13 +104,15 @@ def _matches_pull(card, pr, repository, unique_head):
     return unique_head and bool(card.get("delivery_sha")) and card["delivery_sha"] == pr["head_sha"]
 
 
-def evaluate_batch(repo_scope, cards, policy, *, family, source=_get):
+def evaluate_batch(repo_scope, cards, policy, *, family, source=None, inventory=None, visibility_ledger=None):
     """Evaluate every observed open PR and account for every unmatched delivery.
 
     `cards` comes from owner checkouts and durable write finalization. It is
     keyed by logical repository and task reference. Missing or ambiguous
     associations never turn a PR's own claims into independent evidence.
     """
+    if source is None:
+        source = _get
     deadline = monotonic() + READ_BUDGET_SECONDS
     now = datetime.now(timezone.utc)
     events = []
@@ -116,7 +125,12 @@ def evaluate_batch(repo_scope, cards, policy, *, family, source=_get):
             pulls = []
         else:
             try:
-                pulls = source(f"repos/{row['github']}/pulls?state=open&per_page=100", deadline, pages=True)
+                if inventory is None:
+                    pulls = source(f"repos/{row['github']}/pulls?state=open&per_page=100", deadline, pages=True)
+                else:
+                    pulls = inventory[repo_id]
+                    if isinstance(pulls, ObservationError):
+                        raise pulls
             except ObservationError as exc:
                 events.append(_event(repo_id, {}, evaluator.decision("PARK", str(exc))))
                 pulls = []
@@ -149,7 +163,12 @@ def evaluate_batch(repo_scope, cards, policy, *, family, source=_get):
                     outcome = evaluator.evaluate(repo_id, pr, card, policy, now=now, family=family)
                 except ObservationError as exc:
                     outcome = evaluator.decision("PARK", str(exc))
-            events.append(_event(repo_id, pr, outcome, task_ref=ref))
+            event = _event(repo_id, pr, outcome, task_ref=ref)
+            previous = ((visibility_ledger or {}).get(repo_id, {}).get("pulls") or {}).get(str(pr["number"]), {})
+            if (outcome["action"] in {"MERGE", "FIX"} and previous.get("classification") == "superseded"
+                    and previous.get("head_sha") == pr["head_sha"] and previous.get("base_sha") == pr["base_sha"]):
+                park_superseded(event, pr)
+            events.append(event)
         for ref, card in repo_cards.items():
             if ref not in matched and card.get("delivery_sha") and card.get("current_delivery"):
                 outcome = evaluator.evaluate(repo_id, {}, card, policy, now=now, family=family)
