@@ -293,8 +293,8 @@ def _references(text: str, items: list) -> set:
               for item in items if item["id"] in known]
     best = max((score for score, _ in scores), default=0)
     closest = {n for score, n in scores if score == best and score > 0}
-    if explicit and closest and not (closest & explicit):
-        return set()  # a named item and a number disagree ("Draft figures for chapter 2"): ask, never guess
+    if explicit and closest and not explicit <= closest:
+        return set()  # a number that is not the named item ("Draft figures (item 2), not item 1"): ask, never guess
     return explicit & known if explicit else closest if len(closest) == 1 else set()
 
 

@@ -431,6 +431,8 @@ def test_an_incidental_number_does_not_override_a_named_item(w):
     assert w.run(T0 + 60) == "help"
     assert not w.parsed and w.ticks("m0") == []
     assert cl._references("done 2, the seminar is booked", w.saved()["items"]) == {2}
+    assert cl._references("I finished Draft figures (item 2), not item 1", w.saved()["items"]) == set()
+    assert cl._references("done 1, Draft figures", w.saved()["items"]) == {1}
 
 
 def test_a_reply_in_the_same_second_as_the_list_is_stale(w):
