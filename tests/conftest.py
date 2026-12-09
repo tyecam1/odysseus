@@ -74,15 +74,27 @@ import core.models  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
-def isolate_lazy_usage_github_reads(monkeypatch):
+def isolate_lazy_usage_github_reads():
     # A persisted activation now schedules a GitHub scan by default. Lifecycle
     # tests must never query the lab account unless they provide a test source.
+    # Patched by hand, not through the shared `monkeypatch`: requesting it here
+    # would move its teardown after test modules' own autouse fixtures (e.g. the
+    # module reload in test_upload_limits_centralized.py, which needs the test's
+    # environment restored first).
     stage = sys.modules.get("src.merge_evaluation_stage")
-    if stage is not None:
-        def unavailable(*args, **kwargs):
-            raise stage.ObservationError("github_read_unavailable")
+    if stage is None:
+        yield
+        return
+    original = stage._get
 
-        monkeypatch.setattr(stage, "_get", unavailable)
+    def unavailable(*args, **kwargs):
+        raise stage.ObservationError("github_read_unavailable")
+
+    stage._get = unavailable
+    try:
+        yield
+    finally:
+        stage._get = original
 
 
 def pytest_configure(config):
