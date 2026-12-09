@@ -161,4 +161,4 @@ The design must explicitly distinguish observation, plausible explanation, verif
 ## Follow-up (2026-12-09)
 
 - Stages 1-3 start only after receipts carry task revision, review id, test-run id and evidence revision; that binding belongs to 2026-11-04-bounded-verification-convergence.
-- The f6ce2140/6ee3d361 debts are mis-attributed (that execution's admission equals its finalisation, nothing committed; 6ee3d361 edits other cards) and are to be retired as superseded.
+- The f6ce2140/6ee3d361 debts (that execution's admission equals its finalisation, nothing committed; 6ee3d361 edits other cards) appear mis-attributed only as a proposal: record the execution's ledger row (admission and finalisation at the same head, no commit between) and the 6ee3d361 diff at result_path, and retire the debts in a following decision once that basis is in the record.
