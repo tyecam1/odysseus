@@ -422,3 +422,20 @@ def test_quoted_frontmatter_values_keep_their_hash(tmp_path):
         '---\nartifact_type: work-item\nstatus: active\ntitle: "Review figure #2" # note\n---\n# q\n**Next:** Check it.\n')
     (entry,) = cl.vault_source(str(vault.parent), today=date(2026, 11, 26))(set())
     assert entry["text"] == "Review figure #2: Check it."
+
+
+def test_an_incidental_number_does_not_override_a_named_item(w):
+    w.ready()
+    w.say("I finished Draft figures for chapter 2")
+    w.answers = [('{"ops":[{"op":"done","ids":[2]}]}', "claude-sonnet-5-5")]
+    assert w.run(T0 + 60) == "help"
+    assert not w.parsed and w.ticks("m0") == []
+    assert cl._references("done 2, the seminar is booked", w.saved()["items"]) == {2}
+
+
+def test_a_reply_in_the_same_second_as_the_list_is_stale(w):
+    w.ready()
+    assert w.run(NEXT_DAY) == "daily"
+    w.say("done 1", NEXT_DAY)
+    assert w.run(NEXT_DAY + 60) == "stale"
+    assert w.ticks("m0") == []
