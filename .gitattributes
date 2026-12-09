@@ -25,3 +25,5 @@ docker/entrypoint.sh text eol=lf
 *.ico  binary
 *.woff binary
 *.woff2 binary
+# Prompt library files are byte-exact payloads; get() strips only the writer's final newline.
+prompts/library/**/v*.md whitespace=-blank-at-eof
