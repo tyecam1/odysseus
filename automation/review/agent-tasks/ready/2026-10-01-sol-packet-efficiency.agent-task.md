@@ -63,7 +63,7 @@ notes: "Optimise useful work per Sol invocation, not raw token consumption. Larg
 verification_evidence:
   - result: "pass"
     commit_sha: "d98a6d2c5c37c45f006808a49c5085b94901a29f"
-    ref: "PR #371 head c689edfe, tree-identical to this lab commit: lab gate on dev plus the head, six Opus-named test files, 458 passed (2026-12-08); full suite 11135 passed on dev decb54ac containing the merge f7c4d56c"
+    ref: "PR #371 head c689edfe, tree-identical to lab commit d98a6d2c (identity asserted for these two revisions only). Results by revision tested: lab gate on dev plus c689edfe, six Opus-named test files, 458 passed (2026-12-08) - binds to c689edfe; full suite 11135 passed on dev decb54ac containing merge f7c4d56c - binds to f7c4d56c, not to d98a6d2c."
     verified_by: "controller (claude-opus-5-5), deterministic lab runs"
 review_evidence:
   - verdict: "approve"
