@@ -3,13 +3,13 @@ artifact_type: agent-task
 task_schema: agent-task/v2
 task_id: 2026-12-01-pipeline-c4-owner-veto-audit
 title: "Owner veto wiring + merge-audit verification"
-status: blocked
-blocked_by: 2026-12-01-pipeline-c1-merge-evaluator
+status: ready
+unblocked_after: 2026-12-01-pipeline-c1-merge-evaluator (merged to dev as PR #360, 2026-12-09)
 priority: high
 task_type: implementation
 created_by: operator-directed-claude-code
 created_at: 2026-12-01
-updated_at: 2026-12-01
+updated_at: 2026-12-09
 executor: codex
 execution_mode: single-delivery
 execution_host: lab
