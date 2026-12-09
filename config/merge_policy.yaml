@@ -1,0 +1,27 @@
+# C1 records recommendations only. C4 owns the live enablement gate.
+repositories:
+  odysseus:
+    github: tyecam1/odysseus
+    base: dev
+    policy: autonomous
+  misumi:
+    github: tyecam1/misumi
+    base: main
+    policy: autonomous
+    # Until a narrower owner-docs contract is recorded, route all Misumi docs to the owner.
+    owner_paths: [docs/**, '**/*.md', '**/*.markdown', '**/*.mdx', '**/*.rst', '**/*.adoc', AGENTS.md]
+  obsidian-phd:
+    github: tyecam1/obsidian-PhD
+    base: main
+    policy: owner-tap
+  odysseus-upstream-lab:
+    github: pewdiepie-archdaemon/odysseus
+    base: main
+    policy: forbidden
+suite_max_age_seconds: 86400
+docs_only:
+  max_files: 5
+  max_changed_lines: 250
+  paths: ['docs/**/*.md', 'docs/*.md', 'docs/**/*.markdown', 'docs/*.markdown', README.md]
+  # Changes to governance, owner cards and acceptance evidence do not qualify as small-doc merges.
+  excluded_paths: ['**/AGENTS.md', 'docs/initialising-prompts/**', 'docs/runtime-work-packages/**', 'docs/*.agent-task.md', 'docs/**/*.agent-task.md']
