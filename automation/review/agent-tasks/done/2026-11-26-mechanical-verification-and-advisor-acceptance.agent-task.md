@@ -50,7 +50,7 @@ verification_evidence:
 review_evidence:
   - verdict: "approve"
     reviewer_provider: "claude-opus-5-5"
-    ref: "Opus decision 2026-12-08 on PR #367 head c62d4066 (Codex gpt-6.2-sol delivery 73f837ed plus the Opus fix round): INDEPENDENT REVIEW APPROVE, cross-family; Sol CHANGES_REQUIRED, both P1s adjudicated."
+    ref: "Opus decision 2026-12-08 on PR #367 head c62d4066 (Codex gpt-6.2-sol delivery 73f837ed plus the Opus fix round): approve scoped to the Sol-reviewed delivery 73f837ed; the fix round is Opus-authored and was not re-verified by Sol (Sol CHANGES_REQUIRED was on the delivery; both P1s adjudicated by the Opus review) - recorded under AGENTS.md Decision authority, not an independent approval of the fix content."
 acceptance_evidence:
   - "Opus acceptance decision 2026-12-09 (claude-opus-5-5, AGENTS.md Decision authority): ACCEPT_WITH_FOLLOWUP; the advisor half is closed as superseded."
   - "PR #367 merge 96fbc0897c6c623f09095bf622fe39e1667c938a (head c62d4066): evidence only with every check at the exact SHA; changed or stale commits write nothing; prose and same-family reviews refused; pre-registration warnings (tests); full suite 11015 passed on 73f837ed and 11135 on dev decb54ac. Advisor acceptance closed as superseded by AGENTS.md Decision authority (2026-12-02); module removed before merge."
