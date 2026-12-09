@@ -1,0 +1,50 @@
+diff --git a/config/models.yaml b/config/models.yaml
+--- a/config/models.yaml
++++ b/config/models.yaml
+@@ -43,15 +43,15 @@
+ # maps to which provider) a config value instead. The actual dispatch
+ # (the callable that talks to a given provider's CLI/API) necessarily
+ # stays in code — a provider implementation can't itself live in YAML —
+-# The implemented providers are Codex and read-only advisory GLM; host
+-# qualification remains a separate evidence-backed gate.
++# The registry describes configured providers. Role and host
++# qualification remain separate evidence-backed gates.
+ paid_providers:
+   - name: codex
+     concrete_model_label: codex-cli
+   - name: glm
+     # Host-local launchers own GLM model selection (PR #38 boundary); this
+-    # registry only names them. The flash variant is the economical
+-    # coordinator lane (operator-directed, 2026-11-16).
++    # registry only names them. Flash is mechanical only, subject to
++    # its own qualification.
+     launchers:
+       flash: claude-glm-flash
+   - name: glm-flash
+@@ -62,8 +62,10 @@
+     # Rolling subscription alias resolved by the unmodified official CLI at
+     # dispatch (docs/subscription-model-currency-policy.md); never a pinned
+     # concrete version. Host qualification is recorded in estate.yaml. The
+-    # coordinator additionally checks the effective release in each result.
+-    model_alias: sonnet
++    # dispatcher must validate the role and attest the served release.
++    model_alias:
++      sonnet: sonnet
++      opus: opus
+ default_paid_provider: codex
+
+ capabilities:
+@@ -305,10 +307,9 @@
+
+ # Economic ladder — seed policy only; P7/live benchmark evidence overrides
+ # it (docs/aoteru-model-host-routing-contract.md "Default economic ladder").
+-# Concrete provider/model classes at rungs 3-6 are NOT configured in this
+-# lab-first instance (no ModelEndpoint rows for a paid provider exist yet
+-# in the isolated svc:odysseus-lab deployment) — resolving to those rungs
+-# must fail truthfully as "no endpoint configured", not silently no-op.
++# The paid provider registry above lists configured adapters. A seed rung
++# grants no role or host qualification. Fail closed when the adapter,
++# role, host or authenticated model cannot be resolved.
+ economic_ladder:
+   - rung: 0
+     mechanism: deterministic

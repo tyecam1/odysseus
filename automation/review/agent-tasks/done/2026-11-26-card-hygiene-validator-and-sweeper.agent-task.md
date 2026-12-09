@@ -3,7 +3,7 @@ artifact_type: agent-task
 task_schema: agent-task/v2
 task_id: 2026-11-26-card-hygiene-validator-and-sweeper
 title: "Card hygiene: validator and sweeper so cards stop defaulting to the owner or to the wrong host"
-status: ready
+status: done
 priority: high
 task_type: implementation
 created_by: operator-directed-claude-code
@@ -47,10 +47,18 @@ verification_evidence:
     commit_sha: fb9ef772549943e724ecf888aee12e3e97a8bba6
     ref: "docs/runtime-work-packages/2026-11-26-card-hygiene.md; full lab pytest suite on the fixed branch: 10571 passed, 47 skipped, 5 xfailed (and 10543 passed on the unmodified worker commit); the delivery landed as the worker's commit plus controller fixes, PR on dev"
     verified_by: "controller (claude-sonnet-5-5): full lab pytest suite plus focused suites on the delivered code"
+  - result: "pass"
+    commit_sha: "92656eafc562cb2b6e2bf5ab0f37c418357330e3"
+    ref: "reviewed and merged head of PR #325 (merge 29bb5bc51497e18c4882825a997db9cd6899aff6): full lab suite 10571 passed, 47 skipped, 5 xfailed, recorded 2026-11-26 above; pinned to the reviewed head by the 2026-12-07 acceptance check"
+    verified_by: "controller (claude-sonnet-5-5) lab suite of 2026-11-26; head pin by claude-opus-5-5"
 review_evidence:
   - verdict: approve
     reviewer_provider: claude-opus-5-5
     ref: "cross-family review 2026-11-26 in two passes: CHANGES_REQUIRED on the worker commit, then APPROVE_WITH_CONDITIONS on the controller fixes; findings and follow-ups in docs/runtime-work-packages/2026-11-26-card-hygiene.md"
+acceptance_evidence:
+  - "Accepted 2026-12-07 by the Opus acceptance decision (claude-opus-5-5) under AGENTS.md Decision authority: all done-when criteria met."
+  - "PR #325 merge 29bb5bc51497e18c4882825a997db9cd6899aff6 (head 92656eaf): six defect-class fixtures plus clean and owner-class cases pass; sweeper changed 0/364 canonical hashes and writes only automation/review/card-hygiene/; attestation cites machine record ids and refuses prose; full lab suite 10571 passed."
+  - "Author: resolver-reported gpt-6.2-sol (launch receipt not recorded); reviewer claude-opus-5-5 APPROVE_WITH_CONDITIONS, conditions applied. Follow-ups moved to inbox card 2026-12-07-card-hygiene-follow-ups."
 ---
 
 ## Plan (written 2026-11-26 by the controller; step 0 is to verify it against HEAD)

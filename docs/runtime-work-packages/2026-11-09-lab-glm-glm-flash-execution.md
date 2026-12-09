@@ -1,8 +1,12 @@
 # Lab GLM and GLM Flash execution evidence
 
-**2026-11-21 status:** The lab registry lists advisory `glm`, and the coordinator has historical Flash evidence. The separate `glm-flash` estate route is a worktree candidate. Both routes still owe this task's current-model and deployed backend acceptance evidence. See the 2026-11-21 continuation below.
+**2026-11-30 status: card `ready`; qualification unfinished.** The lab registry admits standard
+`glm` for read-only advisory work. The merged `glm-flash` route awaits its own
+host qualification. Both routes still need authenticated model-currency
+evidence and deployed canaries. The dated sections preserve the evidence
+available at each step. See the [latest recheck](#2026-11-30-acceptance-recheck).
 
-Task: `2026-11-09-qualify-glm-and-glm-flash-on-lab-odysseus`. Status of this document: **partial**. Reconciliation and the launcher smoke test came first. Since then phase 1 (explicit read-only GLM, #261) was merged and deployed, and this change adds effective-model attestation, failure classification from provider evidence and an in-process real-path proof (see below). **No host is qualified for GLM** (a policy blocker is recorded below), there is only a negative HTTP-level `/api/estate/run` proof (the explicit route is refused while no host is qualified) and **no positive qualified-route proof**, no write-mode route and no Flash qualification; the task stays unfinished. The sections below this status line are written in the order they were produced; where they say that no code exists they describe the state at that time.
+Task: `2026-11-09-qualify-glm-and-glm-flash-on-lab-odysseus`.
 
 ## Reconciliation (read-only, 2026-11-09, lab `hz2-workstation`, `dev` at `6a67f639`)
 
@@ -170,3 +174,68 @@ result. Its application trace and evolution event are prepared for append by
 the Odysseus prompt-register owner because `evals/**` is outside the card's
 write paths. This application exposed a worker transport restriction and left
 the registered prompt version unchanged.
+
+## 2026-11-30 acceptance recheck
+
+The admitted worktree and the lab checkout on disk both pointed to
+`b87720ae6fc3`. GitHub `dev` at `c324b77708c3` was three commits ahead, all
+queue-card changes. PR #38 closed unmerged. The existing adapters preserve
+its launcher-owned authentication and piped input, and use the estate worker
+and provider-response model attribution. PR #297 merged both the explicit
+Flash route and shared account admission. PR #301 corrected partial token
+accounting. Codex remains the configured default. The central run path still
+owes currency enforcement and quota-only fallback to qualified standard GLM.
+[GitHub comparison](https://github.com/tyecam1/odysseus/compare/b87720ae6fc33c0b4be5c758a99e2bf0c1046884...c324b77708c3dc771a5b2dfa1b756d9a003b70ff)
+[PR #38](https://github.com/tyecam1/odysseus/pull/38)
+[PR #297](https://github.com/tyecam1/odysseus/pull/297)
+[PR #301](https://github.com/tyecam1/odysseus/pull/301)
+
+- The Linux hostname matched `hz2-workstation`. The `aoteru` command was
+  absent from PATH and the bundled client had no backend configuration.
+  Loopback HTTP failed to connect, registered tailnet SSH failed to resolve,
+  and an IPv4 socket probe and systemd bus query returned `EPERM`. These
+  results establish the session's transport limit. Deployed service health
+  and current entitlement remain unverified.
+- The canonical preflight ran with a temporary database seeded from the
+  read-only lab ledger. It recommended deterministic checks on the lab host,
+  and the existing active lease `c62223a2-bf83-41d1-965d-96e38ccbc18a`
+  matched this worktree and running `codex-write` execution
+  `2fe351ec-a841-4da8-be55-1fb762d2544f`. Codex's in-flight launch reservation
+  refused a second dispatch. The latest shared GLM account outcome was
+  `ok`. The last Claude outcome was `auth_failed` with an expired cooldown.
+  Remaining subscription capacity and authoritative reset times were unknown
+  for all three providers. The controller retained acceptance reconciliation
+  with `nondelegation_reason: final_acceptance`.
+- The local worker health verb found both executable launchers. Preflight
+  admitted standard GLM for advisory and returned `provider_unqualified` for
+  Flash. The latest standard decision with an attested lab host was
+  `aa8688bf-4d03-4def-b5d4-aa618fc08c9a` (`glm-5.3`, 2026-11-21).
+  The ledger had no explicit `glm-flash` route result. Z.AI lists GLM-5.4
+  and GLM-5.3-Flash on the public Coding Plan catalogue. The authenticated
+  catalogue and effective selection must be checked on the lab account
+  before promotion. [Z.AI Coding Plan](https://docs.z.ai/devpack/overview)
+
+The focused adapter and usage-metering selection passed 114 tests. Its
+in-process HTTP tests used fixture launchers and a bounded selector wait for
+the sandbox's socket wakeup. The broader regression selection had 569 passes
+and three failures. The Ollama transport fixture failed at TCP socket
+creation with `EPERM`. Two `test_lazy_usage_reliability.py` stop-path cases
+also failed in an isolated rerun on the unchanged runtime: budget
+cancellation remained `stopping` and failure during operator stop was
+missing its terminal ledger entry. The broader regression gate remains open.
+
+The existing conditional independent review covers the merged #297 increment
+with #301. The V3 acceptance review remains owed when there is new runtime
+evidence or a qualification change. Flash remains unqualified, and the estate
+registry exposes neither Haiku nor Terra as a qualified reviewer.
+[Controller review receipt](../../automation/review/agent-tasks/review-receipts/REVIEW-opus-4debts-20261128.md)
+
+`protected_handoff` remains with the Odysseus owner. Recheck when a governed
+execution can reach the existing authenticated lab API and launcher transport.
+Verify provider-attested currency and capture separate exact-input launcher
+and deployed HTTP canaries. Preflight admitted standard GLM for advisory work only and returned `provider_unqualified` for Flash. Refusal of implementation mode was not exercised against the deployed API in this session. Any future write canaries require separate authority and the existing
+lease and worktree lifecycle. Quota-only failover, owner acceptance and
+post-restart checks remain open. For rollback, record the live baseline
+before activation and verify restoration of service health, Codex default
+dispatch, GLM admission, and lease state after the authorised restart.
+The observed transport failure establishes no required account action.

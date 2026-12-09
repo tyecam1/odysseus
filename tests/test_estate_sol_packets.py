@@ -68,7 +68,10 @@ def test_one_packet_persisted_and_pass_is_only_advice(packet_run):
     assert result["deterministic_gate"] == "pass" and result["verification_outcome"] == "pending"
     assert result["acceptance"] == "blocked" and not result["ok"]
     assert all(r["verification_outcome"] == "pending" and r["acceptance"] == "blocked" for r in result["packet_results"].values())
-    assert groups(result)[0]["policy_evidence_version"] == "fixture-v1"
+    group, = groups(result)
+    assert group["policy_evidence_version"] == "fixture-v1"
+    assert group["item_count"] == 2
+    assert group["estimated_net_reuse_tokens"] == 99
     with session() as db:
         row = db.get(database.RoutingDecision, "d")
         prefix, call = row.escalation_reason.split(" |call=", 1)
@@ -89,6 +92,7 @@ def test_parent_mandatory_requirements_force_single_calls(packet_run, flag, wher
     task[where] = {flag: True}
     result = router.run_task(task, packet_authority=authority)
     assert len(calls) == 2 and all(g["outcome"] == packets.SINGLE for g in groups(result))
+    assert all(g["item_count"] == 1 and g["estimated_net_reuse_tokens"] is None for g in groups(result))
 
 
 @pytest.mark.parametrize("mode", ["untrusted", "no_authority", "unknown", "changed", "mandatory", "no_policy"])

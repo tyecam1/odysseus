@@ -104,3 +104,7 @@ compound.config.json
 *.error.log
 _scratch/
 /odysseus/
+
+# Generated inbox triage reports (lazy_usage_development); keeping them untracked-and-ignored
+# stops them marking the registered checkout dirty.
+automation/review/triage/

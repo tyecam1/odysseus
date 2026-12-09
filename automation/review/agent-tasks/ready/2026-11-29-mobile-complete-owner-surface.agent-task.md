@@ -44,6 +44,15 @@ denied_paths:
   - "**/*token*"
   - "**/*password*"
 result_path: automation/review/2026-11-29-mobile-complete-surface-handoff.md
+verification_evidence:
+  - result: "pass"
+    commit_sha: "76da90ade3f3ff7260e2903e7fbc6c5c4d07a44a"
+    ref: "lab /tmp/debtsuites-20261207/76da90ade3.log: 11003 passed, 0 failed; published tree-identical as PR #359 head d48f7f4c (tree 050574c7), merged f3143f3d8c77e74f2a4812e673a60a930b92ee50"
+    verified_by: "controller (claude-opus-5-5), 2026-12-07: full pytest suite on the lab in a throwaway worktree at exactly this commit"
+review_evidence:
+  - verdict: "approve"
+    reviewer_provider: "claude-opus-5-5"
+    ref: "Opus MERGE judgement of 2026-12-02 on PR #359 head d48f7f4c (tree-identical to lab 76da90ad), scoped to the parser slice (plan step 1 and ack recovery); it rebutted Sol's two P1s on the merits. Conditions owed: name the applied labels in partial-failure replies; count failed reminder sends as tries."
 ---
 
 ## Evidence (observed live 2026-11-29)
@@ -112,3 +121,9 @@ the failure, never a silent success.
 
 **Ordering:** behind the three fix-round cards (PRs #349-#351) and ahead of routine
 recon; the parser fix (step 1) may land as its own small PR first.
+
+## Progress check (2026-12-07, Opus acceptance decision: NOT YET)
+
+- Delivered so far: PR #359 merge f3143f3d8c77e74f2a4812e673a60a930b92ee50 (head d48f7f4c = lab 76da90ad): parser slice (ranges, title, reference, ack formats), 456 inbox and ledger tests.
+- Unmet done-when criteria: step-6 tests (acceptance-posting eligibility, S-execution ledger binding, reconciliation idempotence); the live proof; live acks for the nine historical messages (only a synthetic replay exists).
+- Smallest next step (this is what the next dispatch of this card does): dispatch plan steps 2-5 with their tests plus the two owed review conditions, deploy, then record the step-7 live proof and the live acknowledgements.

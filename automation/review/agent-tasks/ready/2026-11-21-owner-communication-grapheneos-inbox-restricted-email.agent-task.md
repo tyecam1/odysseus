@@ -59,6 +59,11 @@ denied_paths:
   - "**/*credential*"
   - "**/*password*"
 result_path: docs/runtime-work-packages/2026-11-21-owner-intervention-mobile-inbox-acceptance.md
+verification_evidence:
+  - result: "pass"
+    commit_sha: "66c6ae930b83fed8ef7b5545a21b350f6b091e42"
+    ref: "lab /tmp/debtsuites-20261207/66c6ae930b.log: 11077 passed, 0 failed; published tree-identical as PR #351 head b9748880 (tree d0a9b650), merged a8c1171e95e2a7c759b98417669f163098d846fa"
+    verified_by: "controller (claude-opus-5-5), 2026-12-07: full pytest suite on the lab in a throwaway worktree at exactly this commit"
 ---
 
 ## Plan (written 2026-11-26 by the controller; step 0 is to verify it against HEAD)
@@ -135,3 +140,9 @@ The operator wants /lazyUsage to ask the **few genuinely necessary** questions, 
 ## Delivery and stopping
 
 Return source-linked evidence at `result_path`: minimal design decision and alternatives; exact backend/API reuse; mobile install/notification tests; safe sender/recipient configuration procedure without actual addresses/secrets in Git; test matrix and independent review; opt-in deployment/canary result; rollback; only the genuinely necessary human action(s). Deliver the **authenticated mobile text loop first**, then the optional locked email adapter and preference routing only if they preserve simplicity. If the owner has not provided the exact recipient or approved sender OAuth, **leave email disabled**, ship the secure mobile flow and list the small precise setup dependency. Do not claim live deployment or email capability from source code alone.
+
+## Progress check (2026-12-07, Opus acceptance decision: NOT YET)
+
+- Delivered so far: PR #351 merge a8c1171e95e2a7c759b98417669f163098d846fa (head b9748880 = lab 66c6ae93): adapter disabled by default, fake-transport matrix, owner_decisions.py unchanged, acceptance map. The 2 Dec Opus MERGE was harm-based (no production import) and is not an approving review.
+- Unmet done-when criteria: without attested config the adapter sends nothing (the config attests its own recipient, so a compromised file can redirect); the Phase 1.3 revision binding (an approval survives a protection-class change at dispatch).
+- Smallest next step (this is what the next dispatch of this card does): one fix round with failing-first tests, transport still unbound: persist the approved revision in the ledger and recheck it at dispatch; pin the recipient attestation outside the writable config; turn each remaining acceptance-map gap (PWA, generic push, CSRF, metrics) into a named owner debt or an explicit deferral.

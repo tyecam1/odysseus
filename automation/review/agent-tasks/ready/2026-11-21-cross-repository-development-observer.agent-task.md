@@ -58,6 +58,11 @@ denied_paths:
   - "**/*password*"
   - "**/*.pdf"
 result_path: docs/runtime-work-packages/2026-11-21-development-observer-pilot.md
+verification_evidence:
+  - result: "pass"
+    commit_sha: "e3ea46e082f38ddb8cf6553c985a97fa2432c0cf"
+    ref: "docs-only commit: git diff --check clean; 20 relative links resolve at this commit (lab, 2026-12-07)"
+    verified_by: "controller (claude-opus-5-5), deterministic check on the lab"
 ---
 
 ## Plan (drafted 2026-11-26 by GLM-5.3, same-family GLM and not a verdict; step 0 is to verify it against HEAD)

@@ -34,25 +34,40 @@ Subscription model version/tier is never a task-controlled variable. Apply
 the newest authenticated model and fail closed rather than fall back. Local
 models retain their separate qualification policy.
 
-## Standing operator preference: economical review models (2026-11-10)
+## This repository is public: no personal details from private sources (2026-12-07)
 
-For **review work across Odysseus, Misumi and obsidian-PhD**, select the
-cheapest *qualified and currently available* reviewer from **Haiku 5.5,
-Terra 6.1, or GLM-Flash**. Match task difficulty to the model and use
-independent parallel reviews only for separable evidence. **Do not dispatch
-Sol, Opus, Fable or other premium reasoning models for routine/deep/repeated
-reviews by default.** Escalation outside the approved reviewer set requires
-an explicit operator decision for that bounded review, with documented need,
-expected benefit and quota impact; otherwise keep the review debt visible and
-continue independent eligible work. No unchanged-HEAD repeat reviews.
+Odysseus is a public repository, while `obsidian-PhD` and `misumi` are private. Anything committed or written into a
+PR here, including reports, cards, prompts, fixtures, branch names and PR text, must not carry names, contact details,
+messages or other identifying details of people (supervisors, collaborators, household members, third parties) copied
+from private sources. Use role labels ("a supervisor", "an external respondent"). Links into the private repositories
+are allowed only when the URL and its visible text carry no such details either (branch names, paths and query
+strings count): public readers cannot open the page, but they can read the link. A cross-repository report that needs such details stays in the
+private repository it describes.
 
-This preference governs review *selection*, not implementation, architecture,
-research evidence authority or protected signoff. Review-only provider/model
-currency exceptions and fail-closed implementation requirements are owned by
-`docs/aoteru-model-host-routing-contract.md` and
-`docs/subscription-model-currency-policy.md`; do not create repo-local routers.
-This is a persistent operator policy, **not proof that all three model routes
-are executable in the deployed Odysseus runtime**.
+## Decision authority: one chain for merge, acceptance and closure (operator, 2026-12-02)
+
+This is the single statement of who decides that work in **Odysseus, Misumi and obsidian-PhD** is merged, accepted,
+closed or superseded. Other documents should point here instead of restating it.
+
+1. Deterministic checks pass on the exact head or evidence (required checks, tests, lint).
+2. The newest Sol verifies that exact head or evidence.
+3. The newest Opus decides. **Yes:** do it and record both verdicts once. **No:** apply Opus's smallest fix and run
+   the chain again.
+
+Do not ask the operator for any of these decisions, and do not require Sol to approve: Opus weighs its findings. A
+branch that is only updated from its base keeps its verdicts when its added and removed lines are unchanged and the
+required checks pass again on the new head. Never bypass branch protection.
+
+The operator is still asked for: research judgement and research ethics (for example research gate verdicts, or what
+counts as a contribution), money, credentials, accounts and security permissions, deleting data, other people's
+consent, publishing or releasing outside the repositories, and physical work.
+
+**Keep handling central and light.** One rule, in one place, with one owner. Before adding a gate, card, debt type,
+document or exception, change the existing one and remove what it replaces. Duplicated or conflicting rules are defects.
+
+Cheaper qualified reviewers (Haiku, Terra, GLM) remain available for bounded sub-checks; they do not replace steps 2
+and 3. Model currency and review-only exceptions stay owned by `docs/aoteru-model-host-routing-contract.md` and
+`docs/subscription-model-currency-policy.md`. This is policy, not proof that every route is wired in the runtime.
 
 **Usage-limit failover:** For a verified Codex quota/usage-limit response, do not
 park otherwise eligible work until reset. Apply the existing routing contract's
@@ -99,8 +114,8 @@ queues, without transferring task ownership or creating another router.
 4. **Keep protected gates real.** Do not self-authorise credentials or account
    access, irreversible/destructive actions, financial commitments, security
    permissions, external human-facing publication or sends, physical safety,
-   research ethics, canonical research/evidence promotion or any release/merge
-   explicitly reserved to the operator. For a truly necessary human decision,
+   research ethics or canonical research/evidence promotion that needs the operator's
+   research judgement. Merge, acceptance and closure follow "Decision authority" above. For a truly necessary human decision,
    exhaust safe alternatives, present one minimal, specific approval or choice
    with the evidence and consequence, and continue independent work. Never
    manufacture approval or silently weaken an existing verification gate.

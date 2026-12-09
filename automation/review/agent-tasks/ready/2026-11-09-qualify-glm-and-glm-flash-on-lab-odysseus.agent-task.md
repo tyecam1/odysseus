@@ -73,6 +73,11 @@ operator_decision_path: docs/runtime-work-packages/2026-11-09-lab-glm-glm-flash-
 supersedes: []
 duplicates: []
 notes: "Operator-requested enablement. This is the missing operational qualification of the existing GLM candidate/failover work, not a new model router. Shipping-first applies: admit as an unblock for accepted work, not optional model optimisation."
+verification_evidence:
+  - result: "pass"
+    commit_sha: "1349b85daa886c25f0b3235b3561a3518405d653"
+    ref: "docs-only commit: git diff --check clean; 2 relative links resolve at this commit (lab, 2026-12-07)"
+    verified_by: "controller (claude-opus-5-5), deterministic check on the lab"
 ---
 
 ## Plan (drafted 2026-11-26 by GLM-5.3, same-family GLM and not a verdict; step 0 is to verify it against HEAD)

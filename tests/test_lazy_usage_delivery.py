@@ -762,3 +762,57 @@ def test_evidence_stops_once_enough_feasible_candidates_are_found(db, queue):
     db.commit()
     evidence = rt.candidate_evidence(rt.refresh_frontier(["odysseus"]), run)
     assert sum(1 for e in evidence if e["feasible"]) == rt.MAX_FEASIBLE_SHOWN
+
+
+@pytest.mark.parametrize(("meta", "blocker"), [
+    ({}, None),
+    ({"requires_zotero_read": True}, "zotero_snapshot_missing"),
+    ({"requires_zotero_write": True}, "requires_zotero_unavailable"),
+    ({"requires_zotero": True, "requires_zotero_read": True}, "requires_zotero_unavailable"),
+    ({"requires_zotero_read": True, "approval_required": True}, None),
+])
+def test_snapshot_requirement_keeps_existing_gates(db, queue, tmp_path, monkeypatch, meta, blocker):
+    monkeypatch.setenv("ODYSSEUS_ZOTERO_SNAPSHOT_DIR", str(tmp_path / "absent"))
+    ref = queue.add("odysseus", "snapshot", task_type="evidence-synthesis", **meta)
+    verdict = rt._assess(rt.refresh_frontier(["odysseus"]), db.get(LazyUsageRun, activate(db)),
+                         {"ref": ref, "repo_id": "odysseus", "bucket": "ready"})
+    assert verdict["blocker"] == blocker
+    assert verdict["ok"] is (blocker is None)
+    if meta.get("approval_required"):
+        assert verdict["kind"] == "reconnaissance"
+        assert "zotero_snapshot" not in verdict["task"]
+
+
+def test_snapshot_feasibility_pins_digest_and_date(db, queue, tmp_path, monkeypatch):
+    from src.zotero_snapshot import Snapshot, SnapshotUnavailable
+    from datetime import timezone
+
+    ref = queue.add("odysseus", "snapshot", task_type="evidence-synthesis", requires_zotero_read=True)
+    record = {"ref": ref, "repo_id": "odysseus", "bucket": "ready"}
+    run = db.get(LazyUsageRun, activate(db))
+
+    def stale():
+        raise SnapshotUnavailable("zotero_snapshot_stale")
+
+    monkeypatch.setattr(rt.zotero_snapshot, "current_snapshot", stale)
+    assert rt._assess(rt.refresh_frontier(["odysseus"]), run, record)["blocker"] == "zotero_snapshot_stale"
+
+    snapshot = Snapshot(tmp_path, "a" * 64, utcnow_naive().replace(tzinfo=timezone.utc))
+    monkeypatch.setattr(rt.zotero_snapshot, "current_snapshot", lambda: snapshot)
+    verdict = rt._assess(rt.refresh_frontier(["odysseus"]), run, record)
+    assert verdict["ok"]
+    assert verdict["task"]["zotero_snapshot"] == snapshot.provenance()
+    assert json.dumps(snapshot.provenance()) in verdict["task"]["objective"]
+
+
+def test_snapshot_provenance_is_recorded_with_the_advisory_result(db, queue, tmp_path, monkeypatch):
+    from datetime import timezone
+
+    ref = queue.add("odysseus", "snapshot", task_type="evidence-synthesis", requires_zotero_read=True)
+    snapshot = rt.zotero_snapshot.Snapshot(tmp_path, "b" * 64, utcnow_naive().replace(tzinfo=timezone.utc))
+    monkeypatch.setattr(rt.zotero_snapshot, "current_snapshot", lambda: snapshot)
+    monkeypatch.setattr(estate_router, "run_task", lambda task: advisory_pass(output="Fixture evidence"))
+    view = rt.advance(db, activate(db))
+    entry = view["checkpoint"]["ledger"][ref]
+    row = db.get(cdb.EstateExecution, entry["execution_id"])
+    assert entry["zotero_snapshot"] == json.loads(row.result_json)["zotero_snapshot"] == snapshot.provenance()
