@@ -2,7 +2,7 @@
 artifact_type: agent-task
 task_schema: agent-task/v2
 task_id: 2026-11-22-agent-lobby-shared-discord-server
-title: "Agent lobby: persistent agent notes for the owner and for one another, through the existing Discord webhook and an Odysseus notes ledger, tested with Misumi"
+title: "Agent lobby: persistent agent notes for the owner and for one another, through the existing Discord webhook and an Odysseus notes ledger (design accepted; trial pending)"
 status: done
 priority: medium
 task_type: design-and-staged-implementation
@@ -161,9 +161,9 @@ Before any use is accepted, the charter must cite which existing capability it d
 
 ## Owner decisions needed later
 
-Who creates and owns the server, the channel layout, which agents may post, retention, whether the Misumi trial is acceptable to the household, and whether any further use is added to the charter.
+Who creates and owns the server, the channel layout, which agents may post, retention, whether the trial on this design is acceptable to the household, and whether any further use is added to the charter.
 
 ## Follow-up (2026-12-09)
 
 - The implementation package is promoted only after 2026-11-21-owner-communication-grapheneos-inbox-restricted-email is accepted.
-- The Misumi household trial and any Discord account or token stay with the owner.
+- The household trial and any Discord account or token stay with the owner (tracked in Owner decisions needed later above; the trial is not scheduled).
