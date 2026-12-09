@@ -3,7 +3,7 @@ import asyncio
 import json
 import os
 import threading
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi import FastAPI, Request
@@ -772,7 +772,7 @@ def test_tranche_end_and_sweep_append_c1_result_once_after_restart(db, frontier,
     assert ended["checkpoint"]["merge_evaluation_pending"] == ["tranche:0"]
     calls = []
 
-    def evaluate(scope, cards, policy, *, family):
+    def evaluate(scope, cards, policy, *, family, convert_fix):
         calls.append((scope, cards))
         return {"mode": "dry-run", "at": "2026-12-02T12:00:00+00:00",
                 "events": [rt.merge_evaluator.decision("PARK", "test_missing_evidence")]}
@@ -791,3 +791,162 @@ def test_tranche_end_and_sweep_append_c1_result_once_after_restart(db, frontier,
     assert set(checkpoint["merge_ledger"]) == {"tranche:0", "sweep:test-tick"}
     assert checkpoint["merge_evaluation_pending"] == []
     assert checkpoint["merge_ledger"]["tranche:0"]["events"][0]["debt"] == {"reason": "test_missing_evidence"}
+
+
+def _residual_review(frontier, monkeypatch, *, verdict="fix_required", docs=False):
+    add, records = frontier
+    stage = rt.merge_evaluation_stage
+    now = datetime.now(timezone.utc).isoformat()
+    source_head = {"sha": "a" * 40}
+    residuals = ["Preserve  spaces.\nKeep the exact newline.", "Retain ‘quotes’ verbatim."]
+    review_calls = []
+    target = "tyecam1/odysseus"
+    filename = "automation/review/agent-tasks/item.md" if docs else "src/app.py"
+    file = {"filename": filename, "status": "modified", "additions": 1, "deletions": 0,
+            "patch": "@@ -1 +1,2 @@\n existing\n+added"}
+
+    def card(review_id, head):
+        records.clear()
+        source_head["sha"] = head
+        return add(write=True, owner_launch=False, author_provider="codex", linked_pr=42,
+                   protected_gate_scan={"ref": "checks", "verified_by": "lab", "commit_sha": head,
+                                        "checks": dict.fromkeys(rt.merge_evaluator.GATE_CHECKS, False)},
+                   verification_evidence=[{"ref": "suite", "verified_by": "lab", "commit_sha": head,
+                                           "completed_at": now, "suite_run_id": "suite-1", "result": "pass"}],
+                   review_evidence=[{"ref": "review", "commit_sha": head, "completed_at": now,
+                                     "reviewer_provider": "gpt-6.2-sol", "review_verdict_id": review_id,
+                                     "verdict": "CHANGES_REQUIRED", "residuals": residuals}])
+
+    def pull_source(path, deadline, *, pages=False):
+        pull = {"number": 42, "state": "open", "draft": False, "head": dict(source_head),
+                "base": {"ref": "dev", "sha": "b" * 40, "repo": {"full_name": target}}, "labels": [],
+                "changed_files": 1}
+        return [pull] if "state=open" in path else [file] if "/files" in path else pull
+
+    def judge(prompt, *, role, timeout):
+        assert role == "opus" and 0 < timeout <= rt.fix_rounds.JUDGE_TIMEOUT
+        evidence = json.loads(prompt.split("\n", 1)[1])
+        assert evidence["residuals"] == residuals
+        review_calls.append(evidence)
+        answer = {"head_sha": evidence["head_sha"], "review_verdict_id": evidence["review_verdict_id"],
+                  "verdict": verdict}
+        return {"output": json.dumps(answer), "ok": True, "executed": True,
+                "concrete_model": "claude-opus-5-5", "model_unverified": False,
+                "model_attestation": "provider-usage-response", "provider_usage": {"inputTokens": 200}}
+
+    evaluate = stage.evaluate_batch
+    monkeypatch.setattr(stage, "evaluate_batch", lambda *a, **kw: evaluate(*a, source=pull_source, **kw))
+    monkeypatch.setattr(stage, "_get", pull_source)
+    monkeypatch.setattr(rt.estate_router, "execute_claude", judge)
+    monkeypatch.setattr(rt.estate_router, "eligible_hosts", lambda repo: [
+        {"host_id": LAB, "eligible": True, "qualified_executors": ["claude"]},
+    ])
+    return card, review_calls, residuals
+
+
+@pytest.mark.parametrize("owner_hold_during_preflight", [False, True])
+def test_fix_round_hook_deduplicates_and_dispatches_from_reviewed_head(db, frontier, monkeypatch,
+                                                                    owner_hold_during_preflight):
+    from src.routing_evaluator import get_decision_by_id
+
+    card, calls, residuals = _residual_review(frontier, monkeypatch)
+    head = "a" * 40
+    card("sol-1", head)
+    run_id = activate(db)
+    rt._observe_merge_evaluation(db)
+    rt.request_merge_sweep(db, run_id, "operator", "same-review")
+    rt._observe_merge_evaluation(db)
+    checkpoint = db.get(LazyUsageRun, run_id).checkpoint
+    event = checkpoint["merge_ledger"]["activation"]["events"][0]
+    assert event == checkpoint["merge_ledger"]["sweep:same-review"]["events"][0]
+    assert event["fix_round"] == 1 and len(calls) == 1
+    assert event["review_verdict_id"] == "sol-1" and event["judge_id"]
+    assert event["action"] == "FIX" and "publisher_plan" not in event
+    row = db.get(cdb.RoutingDecision, event["judge_id"])
+    assert row.status == "fix_ready" and rt.fix_rounds.record_data(row)["residuals"] == residuals
+    assert get_decision_by_id(row.id)["escalation_reason"] == "residual_fix_required"
+
+    def lease(repo_id, host_id, branch, *, session_id, base_ref):
+        assert (repo_id, host_id, session_id, base_ref) == ("odysseus", LAB, run_id, head)
+        return {"lease_id": "lease-test", "repo_id": repo_id, "host_id": host_id, "head_sha": head}
+
+    dispatched = []
+
+    def dispatch(objective, *, execution_id, **kwargs):
+        assert json.loads(objective.split("list as review evidence", 1)[1].splitlines()[1]) == residuals
+        assert event["judge_id"] in objective
+        dispatched.append(execution_id)
+        return {"execution_id": execution_id}
+
+    monkeypatch.setattr(rt.park_lease_ops, "park_with_worktree", lease)
+    monkeypatch.setattr(rt.estate_router, "execute_write_via_worker", dispatch)
+    if owner_hold_during_preflight:
+        get = rt.merge_evaluation_stage._get
+
+        def preflight(units):
+            def owner_hold(path, deadline, *, pages=False):
+                result = get(path, deadline, pages=pages)
+                return result if pages else {**result, "labels": [{"name": "owner-launch"}]}
+
+            monkeypatch.setattr(rt.merge_evaluation_stage, "_get", owner_hold)
+            return {"ok": True}
+
+        monkeypatch.setattr(rt, "delegation_preflight", preflight)
+
+    view = rt.advance(db, run_id)
+    if owner_hold_during_preflight:
+        assert not dispatched
+        assert view["checkpoint"]["skipped"][event["fix_card_ref"]] == "fix_round_evidence_changed_during_preparation"
+        assert view["checkpoint"]["lease"] is None
+        return
+    assert len(dispatched) == 1
+    db.refresh(row)
+    assert row.status == "fix_dispatched" and rt.fix_rounds.record_data(row)["execution_id"] == dispatched[0]
+
+
+def test_fix_round_limit_counts_distinct_dispatched_rounds_and_surfaces_on_phone(db, frontier, monkeypatch):
+    from src import owner_inbox_runtime
+
+    card, calls, _ = _residual_review(frontier, monkeypatch)
+    run_id = activate(db)
+    for number, letter in enumerate("acd", 1):
+        card(f"sol-{number}", letter * 40)
+        rt.request_merge_sweep(db, run_id, "operator", f"round-{number}")
+        rt._observe_merge_evaluation(db)
+        rt._observe_merge_evaluation(db)
+        event = db.get(LazyUsageRun, run_id).checkpoint["merge_ledger"][f"sweep:round-{number}"]["events"][0]
+        row = db.get(cdb.RoutingDecision, event["judge_id"])
+        if number <= 2:
+            assert event["fix_round"] == number
+            row.status = "fix_dispatched"
+            db.commit()
+    assert len(calls) == 3
+    assert event["action"] == "OWNER_TAP" and event["reason"] == "fix_round_limit"
+    assert event["review_verdict_id"] == "sol-3" and event["judge_id"] == row.id
+    assert "fix_card_ref" not in event
+    notice, = owner_inbox_runtime._fix_round_notices(db, "operator")
+    assert notice["kind"] == "fix_round_limit" and "#42" in notice["title"]
+    assert not list(owner_inbox_runtime._fix_round_notices(db, "other-owner"))
+
+
+@pytest.mark.parametrize("answer,docs,action,reason", [
+    ("redundant", False, "MERGE", "residuals_judged_redundant"),
+    ("redundant", True, "PARK", "docs_scope_or_size_exceeded"),
+    ("ambiguous", False, "PARK", "residual_judge_ambiguous"),
+    (["redundant", "fix_required"], False, "PARK", "residual_judge_unavailable_or_unreadable"),
+])
+def test_residual_verdict_retains_c1_gates_and_audits_citations(db, frontier, monkeypatch, answer, docs, action, reason):
+    card, _, _ = _residual_review(frontier, monkeypatch, verdict=answer, docs=docs)
+    card("sol-1", "a" * 40)
+    run_id = activate(db)
+    rt._observe_merge_evaluation(db)
+    event = db.get(LazyUsageRun, run_id).checkpoint["merge_ledger"]["activation"]["events"][0]
+    assert (event["action"], event["reason"], event["review_verdict_id"]) == (action, reason, "sol-1")
+    if isinstance(answer, str):
+        assert event["judge_id"] and event["judge_verdict"] == answer
+    if action == "MERGE":
+        assert "Review verdict id: sol-1" in event["publisher_plan"]["comment"]
+        assert f"Judge id: {event['judge_id']}" in event["publisher_plan"]["comment"]
+    else:
+        assert event["debt"] == {"reason": reason}
+        assert "publisher_plan" not in event and "fix_card_ref" not in event
