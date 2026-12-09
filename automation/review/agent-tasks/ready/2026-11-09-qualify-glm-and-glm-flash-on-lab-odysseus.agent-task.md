@@ -81,7 +81,7 @@ verification_evidence:
 review_evidence:
   - verdict: "approve"
     reviewer_provider: "claude-opus-5-5"
-    ref: "Scoped: Opus decision 2026-12-07 on PR #363 head 097051f0 (Codex delivery 1349b85d): INDEPENDENT REVIEW APPROVE_AFTER_FIX; three fixes applied at 843f847f; Sol APPROVE."
+    ref: "Scoped: Opus decision 2026-12-07 on PR #363 head 097051f0 (Codex delivery 1349b85d): INDEPENDENT REVIEW APPROVE_AFTER_FIX; three fixes applied at 843f847f; Sol APPROVE. Condition satisfied: fixes 843f847f Sol-approved - chain complete under AGENTS.md Decision authority, recorded as approve."
 ---
 
 ## Plan (drafted 2026-11-26 by GLM-5.3, same-family GLM and not a verdict; step 0 is to verify it against HEAD)
