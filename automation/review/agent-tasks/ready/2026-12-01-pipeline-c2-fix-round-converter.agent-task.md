@@ -4,7 +4,7 @@ task_schema: agent-task/v2
 task_id: 2026-12-01-pipeline-c2-fix-round-converter
 title: "Verdict-to-fix-round converter + Opus residual-judge hook"
 status: ready
-unblocked_after: 2026-12-01-pipeline-c1-merge-evaluator (merged to dev as PR #360, 2026-12-09)
+unblocked_after: "2026-12-01-pipeline-c1-merge-evaluator (merged to dev as PR #360, merge commit 7bbb607e92663540b2ccc340b0fc5823894b348e, 2026-12-09)"
 priority: high
 task_type: implementation
 created_by: operator-directed-claude-code
