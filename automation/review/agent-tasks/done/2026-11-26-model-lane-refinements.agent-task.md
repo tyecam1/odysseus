@@ -53,7 +53,7 @@ verification_evidence:
 review_evidence:
   - verdict: "approve"
     reviewer_provider: "claude-opus-5-5"
-    ref: "Opus decision 2026-12-08 on PR #350 head ca81ce1f (Codex gpt-6.2-sol delivery 29282ffe plus F4 commits applied to the Opus spec and checked by Sol): MERGE on the merits, recorded as approve; Sol P1 malformed patch not real (git apply --check passes), P1 authority fixed by F4, docs guard clean."
+    ref: "Opus decision 2026-12-08 on PR #350 head ca81ce1f (Codex gpt-6.2-sol delivery 29282ffe plus F4 commits applied to the Opus spec and checked by Sol): MERGE on the merits, recorded as approve; Sol P1 malformed patch not real (git apply --check passes), P1 authority fixed by F4, docs guard clean. Under AGENTS.md Decision authority (2026-12-02) the Opus decision on the Sol-checked head is the cross-family approval."
 acceptance_evidence:
   - "Opus acceptance decision 2026-12-09 (claude-opus-5-5, AGENTS.md Decision authority): ACCEPT_WITH_FOLLOWUP."
   - "PR #350 merge 6e5b49849bc9113c33a4c033711a1bb9ee7af232 (head ca81ce1f): live-line findings, no config/src change, three patches apply cleanly with replay plans, full suite 10994 passed on 29282ffe and docs-policy test green on dev plus head; author resolver-reported gpt-6.2-sol, reviewer claude-opus-5-5."
