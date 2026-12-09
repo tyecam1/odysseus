@@ -94,7 +94,7 @@ Two large PhD reconnaissance cards (daily human sign-off; J1 Christmas reactivat
 every activation with `codex exec timed out after 180.0s` (executions `2faa569b`, `1978c3a5`;
 provider healthy). Each failure is charged as a no-delivery turn, and the one-hour failure
 backoff lets the same cards fail again in the next activation: runs `8b99277e` and `da665a46`
-ended on `max_no_delivery_turns` while other work was eligible.
+ended on `max_no_delivery_turns` while other work was eligible. Run `ea4e5a50` on 9 December added two more cards with the same timeout (executions `e403da6c`, `0ec460ba`): four cards now fail this way.
 Effect: activations stop dying on the same two cards.
 Sketch: implement the ready card `2026-11-26-read-only-liveness-and-dispatch-admission`
 (design merged as #323: an inactivity timeout plus a ceiling). Until then, back a card off for
