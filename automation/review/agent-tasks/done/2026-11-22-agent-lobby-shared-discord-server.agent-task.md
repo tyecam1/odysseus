@@ -3,7 +3,7 @@ artifact_type: agent-task
 task_schema: agent-task/v2
 task_id: 2026-11-22-agent-lobby-shared-discord-server
 title: "Agent lobby: persistent agent notes for the owner and for one another, through the existing Discord webhook and an Odysseus notes ledger, tested with Misumi"
-status: ready
+status: done
 priority: medium
 task_type: design-and-staged-implementation
 created_by: operator-directed-claude-code
@@ -49,6 +49,13 @@ inputs:
   - automation/review/agent-tasks/inbox/2026-11-17-continuous-local-agent-lab.md
   - docs/aoteru-model-host-routing-contract.md
 result_path: docs/agent-lobby/charter.md
+review_evidence:
+  - verdict: "approve"
+    reviewer_provider: "claude-opus-5-5"
+    ref: "Opus independent review 2026-12-08 on PR #375 head 1168340c (Codex lab write fc9feeca): APPROVE, cross-family; MERGE decision 2026-12-09 at a7afd806."
+acceptance_evidence:
+  - "Opus acceptance decision 2026-12-09 (claude-opus-5-5, AGENTS.md Decision authority): ACCEPT_WITH_FOLLOWUP."
+  - "PR #375 merge d51fe69a4df1d0f715059664c977647c70d725dd (head a7afd806): six design files from lab execution fc9feeca, byte for byte except the full-suite line; non-overlap verdict per use; literature checked at source; no account, token or channel, no webhook URL read; full suite 11135 passed on dev decb54ac plus this change; reviewer claude-opus-5-5 APPROVE; design-only, implementation package a draft."
 ---
 
 ## Plan (written 2026-11-26 by the controller; step 0 is to verify it against HEAD)
@@ -155,3 +162,8 @@ Before any use is accepted, the charter must cite which existing capability it d
 ## Owner decisions needed later
 
 Who creates and owns the server, the channel layout, which agents may post, retention, whether the Misumi trial is acceptable to the household, and whether any further use is added to the charter.
+
+## Follow-up (2026-12-09)
+
+- The implementation package is promoted only after 2026-11-21-owner-communication-grapheneos-inbox-restricted-email is accepted.
+- The Misumi household trial and any Discord account or token stay with the owner.

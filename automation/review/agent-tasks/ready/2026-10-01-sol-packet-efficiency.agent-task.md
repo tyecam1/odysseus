@@ -60,6 +60,15 @@ operator_decision_path: automation/review/models/2026-10-01-sol-packet-efficienc
 supersedes: []
 duplicates: []
 notes: "Optimise useful work per Sol invocation, not raw token consumption. Larger packets must remain coherent, bounded and independently auditable. Do not batch tasks merely to spend quota or collapse verification that requires independent contexts."
+verification_evidence:
+  - result: "pass"
+    commit_sha: "d98a6d2c5c37c45f006808a49c5085b94901a29f"
+    ref: "PR #371 head c689edfe, tree-identical to this lab commit: lab gate on dev plus the head, six Opus-named test files, 458 passed (2026-12-08); full suite 11135 passed on dev decb54ac containing the merge f7c4d56c"
+    verified_by: "controller (claude-opus-5-5), deterministic lab runs"
+review_evidence:
+  - verdict: "approve"
+    reviewer_provider: "claude-opus-5-5"
+    ref: "Opus decision 2026-12-07 on PR #371 head c689edfe (Codex delivery d98a6d2c, tree-identical): INDEPENDENT REVIEW APPROVE; Sol APPROVE (P3 non-blocking)."
 ---
 
 ## Plan (drafted 2026-11-26 by GLM-5.3, same-family GLM and not a verdict; step 0 is to verify it against HEAD)
@@ -416,3 +425,9 @@ When Sol is scarce relative to Claude, prefer Claude for preparation and reserve
 Stop optimising once additional batching no longer materially improves accepted decisions per Sol call/token or begins to degrade decision quality, latency or independence.
 
 Do not optimise for the largest possible packet.
+
+## Progress check (2026-12-09, Opus acceptance decision: NOT YET)
+
+- Delivered so far: PR #371 merge f7c4d56c18e4e9132a80187764224551645ade0c: packet group records carry item_count and estimated net reuse (with #214 and #220: vocabulary, admission, vetoes, reasons).
+- Unmet done-when criteria: batching measurably increases accepted decisions per invocation or token without quality regression: no paired replay, no accepted-decision denominator, no stress operating region; the baseline is partial (one subject/head join).
+- Smallest next step (this is what the card's next dispatch does): the chain (not the owner) ratifies the replay protocol; build the labelled set from tagged Sol calls since 2026-12-02 that carry subject and head and have an Opus ruling per finding; replay fragmented against packetised at three packet sizes within the existing approval; report calls and tokens per accepted decision and P1 agreement with the Opus labels. Harvest integration follows only after a pass.
