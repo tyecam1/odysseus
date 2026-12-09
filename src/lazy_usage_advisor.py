@@ -36,7 +36,7 @@ import uuid
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
-from src import estate_router
+from src import estate_router, merge_control
 
 log = logging.getLogger(__name__)
 
@@ -240,6 +240,9 @@ def build_packet(db, run) -> dict:
         "inbox_triage": cp.get("inbox_triage") or {},
         "coordinator": {"lane": token(cp.get("coordinator_lane"), 24), "skip": token(cp.get("coordinator_skip"))},
         "usage_block": clean((cp.get("usage_block") or {}).get("why"), 80) if isinstance(cp.get("usage_block"), dict) else "",
+        "autonomous_merges": {"suspended": merge_control.suspended(db, run.created_by),
+                              "audit_ok": (cp.get("merge_control") or {}).get("audit_ok"),
+                              "veto_reply": f"stop {merge_control.VETO_LABEL}"},
         "providers": providers, "provider_usage": usage,
         "learnings_in_force": [{"id": clean(item.get("id"), 8), "text": clean(item.get("text"), 200)}
                                for item in (cp.get("learnings") or [])[:MAX_IN_FORCE] if isinstance(item, dict)],

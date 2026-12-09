@@ -38,6 +38,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional
 
+from src.merge_control import VETO_LABEL
 from src import owner_alerts as oa
 from src import owner_decisions as od
 
@@ -770,6 +771,10 @@ _V_NO = r"(?:no|nope|decline|declined|reject|refuse|deny)"
 _V_LATER = r"(?:later|not yet|not now|defer|snooze|postpone)"
 _V_ASK = r"(?:what is|what's|explain|details? (?:on|for|of)|why|tell me about|more on)"
 _LBL = r"#?(?P<label>[a-z][0-9]{1,5})"
+_MERGE_VETO = re.compile(
+    rf"^\s*(?:(?:stop|pause)\s+#?{VETO_LABEL}|#?{VETO_LABEL}\s*[:,\-]?\s*(?:stop|pause))[.!\s]*$",
+    re.I | re.A,
+)
 _VERBS = rf"(?:(?P<a>{_V_APPROVE})|(?P<n>{_V_NO})|(?P<l>{_V_LATER}))"
 _TAIL = r"(?:\s+(?:please|thanks|thank you))?[\s.!]*$"
 _VERB_FIRST = re.compile(rf"^\s*(?:please\s+)?{_VERBS}\s*(?:to\s+|for\s+|on\s+)?{_LBL}{_TAIL}", re.I | re.A)
@@ -966,6 +971,8 @@ def interpret(text: str, state: dict, now_ts: float, parse: Callable, msg_time: 
         if "confirm" in direct:
             return {"say": _echo(state, direct["confirm"], now_ts), "do": None}
         return direct
+    if _MERGE_VETO.fullmatch(text):
+        return {"say": None, "do": {"op": "suspend_merges"}}
     if _STOP_ADVISOR.search(text):
         return {"say": "Advisor approvals stopped. Approvals you gave stay; none new will be made.", "do": {"op": "stop_advisor"}}
     if _STOP_ALL.match(text):
@@ -1021,6 +1028,9 @@ def _digest_text(facts: dict, items: list) -> tuple:
         lines.append(f"{facts['acceptances']} finished work item(s) await acceptance at the laptop.")
     if facts.get("run"):
         lines.append(plain(facts["run"], 120))
+    if "merges_suspended" in facts:
+        lines.append("Autonomous merges are suspended." if facts["merges_suspended"]
+                     else f"Reply stop {VETO_LABEL} to suspend autonomous merges.")
     remaining = MAX_DIGEST_BODY - len("\n".join(lines)) - bool(lines)
     if len(lines) < MAX_DIGEST_LINES and (weekly := development.weekly_line(facts.get("weekly_development", []), remaining)):
         lines.append(weekly)

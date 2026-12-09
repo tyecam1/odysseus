@@ -14,7 +14,7 @@ import time
 from datetime import timedelta
 
 from scripts.agentic_context import owner_gate_tier
-from src import owner_inbox as inbox
+from src import merge_control, owner_inbox as inbox
 from src import owner_ledger as ledger
 
 log = logging.getLogger(__name__)
@@ -324,6 +324,9 @@ def apply_factory(owner: str):
         db = SessionLocal()
         try:
             op = do["op"]
+            if op == "suspend_merges":
+                merge_control.suspend(db, owner, digest)
+                return "Autonomous merges are suspended. Existing merges stay in place.", "done"
             if op == "pause_run":
                 run = db.query(LazyUsageRun).filter(LazyUsageRun.created_by == owner,
                                                     LazyUsageRun.state.notin_(rt.TERMINAL)).first()
@@ -408,6 +411,7 @@ def digest_facts_factory(owner: str):
             recent = db.query(LazyUsageRun.checkpoint).filter(LazyUsageRun.created_by == owner,
                                                               LazyUsageRun.updated_at >= week)
             return {"owner_load": load, "advisor_decided": decided, "acceptances": acceptances, "run": line,
+                    "merges_suspended": merge_control.suspended(db, owner),
                     "weekly_development": development.weekly_items((cp for (cp,) in recent), week)}
         finally:
             db.close()

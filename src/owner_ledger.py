@@ -150,15 +150,18 @@ def _repo_of(data: dict) -> str:
     return str(data.get("repo") or str(data.get("task_ref") or "").split(":", 1)[0])
 
 
-def _rows(db, owner: str, statuses, cap: int = 20000) -> list:
+def _rows(db, owner: str, statuses, cap: int = 20000, *, task_id: str | None = None) -> list:
     """This owner's decision rows newest first, read in pages so unrelated rows can never crowd out the owner's. The
     LIKE narrowing is escaped (an owner string containing % or _ matches only itself); the exact owner check follows."""
     from core.database import RoutingDecision
+    query = db.query(RoutingDecision).filter(RoutingDecision.task_class == TASK_CLASS, RoutingDecision.status.in_(statuses))
+    query = query.filter(RoutingDecision.escalation_reason.contains(json.dumps(owner), autoescape=True))
+    if task_id is not None:
+        key_value = json.dumps({"task_id": task_id})[1:-1]
+        query = query.filter(RoutingDecision.escalation_reason.contains(key_value, autoescape=True))
     out, offset = [], 0
     while offset < cap:
-        batch = (db.query(RoutingDecision).filter(RoutingDecision.task_class == TASK_CLASS, RoutingDecision.status.in_(statuses))
-                 .filter(RoutingDecision.escalation_reason.contains(json.dumps(owner), autoescape=True))
-                 .order_by(RoutingDecision.created_at.desc(), RoutingDecision.id).offset(offset).limit(500).all())
+        batch = query.order_by(RoutingDecision.created_at.desc(), RoutingDecision.id).offset(offset).limit(500).all()
         out.extend(batch)
         offset += len(batch)
         if len(batch) < 500:
@@ -166,14 +169,14 @@ def _rows(db, owner: str, statuses, cap: int = 20000) -> list:
     return out
 
 
-def active(db, owner: str) -> list:
+def active(db, owner: str, *, task_id: str | None = None) -> list:
     """This owner's live decisions, newest first, bounded: active, unexpired, and only the NEWEST per card. Two writers
     racing can both leave an active row; whichever is newest is the decision, so an approval and a decline never coexist.
     A snooze with a missing or unreadable expiry is not a hold."""
     out, seen = [], set()
-    for row in _rows(db, owner, ("active", "revoked")):
+    for row in _rows(db, owner, ("active", "revoked"), task_id=task_id):
         data = _data(row)
-        if not data or data.get("owner") != owner:
+        if not data or data.get("owner") != owner or (task_id is not None and data.get("task_id") != task_id):
             continue
         key = (_repo_of(data), data.get("task_id"))
         if key in seen:

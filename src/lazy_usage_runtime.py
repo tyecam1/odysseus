@@ -23,7 +23,7 @@ from sqlalchemy.exc import IntegrityError
 from core.database import EstateExecution, LazyUsageRun, ParkLease, utcnow_naive
 from scripts import agentic_portfolio as portfolio
 from src import estate_router, estate_write_lane, lazy_usage_development as development, park_lease_ops, zotero_snapshot
-from src import merge_evaluation_stage, merge_evaluator
+from src import merge_audit, merge_control, merge_evaluation_stage, merge_evaluator
 from src.delegation_preflight import delegation_preflight
 from src import lazy_usage_coordinator as coordinator
 from src.estate_worker_client import WorkerTransportError, call_worker
@@ -1474,6 +1474,12 @@ def _merge_cards(repo_scope, ledger, run_id):
     return cards
 
 
+def _merge_history(db, owner):
+    rows = (db.query(LazyUsageRun.id, LazyUsageRun.checkpoint).filter_by(created_by=owner)
+            .order_by(LazyUsageRun.id))
+    return {run_id: cp["merge_ledger"] for run_id, cp in rows if isinstance(cp, dict) and "merge_ledger" in cp}
+
+
 def _observe_merge_evaluation(db):
     # Inventory and compare on GitHub without holding a run-row lock. A
     # competing observer may read the same PRs but can only append once.
@@ -1485,19 +1491,33 @@ def _observe_merge_evaluation(db):
         return
     checkpoint = run.checkpoint or {}
     stage_id = checkpoint["merge_evaluation_pending"][0]
-    run_id, repo_scope, ledger = run.id, run.repo_scope, checkpoint.get("ledger") or {}
-    db.commit()
+    run_id, owner, repo_scope, ledger = run.id, run.created_by, run.repo_scope, checkpoint.get("ledger") or {}
+    policy = None
     try:
+        policy = merge_evaluator.load_policy()
+        grants = merge_control.granted_repos(db, owner, policy)
+        histories = _merge_history(db, owner)
+        db.commit()
+        audit = merge_audit.verify(histories.values())
         cards = _merge_cards(repo_scope, ledger, run_id)
-        batch = merge_evaluation_stage.evaluate_batch(repo_scope, cards, merge_evaluator.load_policy(), family=_family)
+        batch = merge_evaluation_stage.evaluate_batch(
+            repo_scope, cards, merge_control.effective_policy(policy, grants), family=_family)
     except Exception:
+        db.rollback()
         log.exception("C1 merge evaluation could not read its inputs")
+        policy = None
         batch = {"mode": "dry-run", "at": utcnow_naive().isoformat() + "+00:00",
                  "events": [{"repo_id": repo_id, **merge_evaluator.decision("PARK", "evaluation_inputs_unavailable")}
                             for repo_id in repo_scope]}
     run = _load(db, run_id)
     pending = run.checkpoint.get("merge_evaluation_pending") or []
     if stage_id in pending:
+        if policy is not None:
+            if _merge_history(db, owner) != histories:
+                audit = {**audit, "ok": False, "errors": {**audit["errors"], "merge_history_changed": 1}}
+            batch = merge_control.fence_batch(batch, grants=merge_control.granted_repos(db, owner, policy),
+                                              veto=merge_control.suspended(db, owner), audit=audit)
+            _checkpoint(run, merge_control=batch["merge_control"])
         run.checkpoint = merge_evaluation_stage.append_batch(run.checkpoint, stage_id, batch)
         _checkpoint(run, merge_evaluation_pending=[key for key in pending if key != stage_id])
     db.commit()
