@@ -624,6 +624,9 @@ def _advisory_record(encoded: Optional[str]) -> dict:
     return record if isinstance(record, dict) else {}
 
 
+ADVISORY_SETTLE_GRACE_SECONDS = 5.0
+
+
 def _recorded_advisory(record: dict) -> Optional[dict]:
     if record.get("state") != "recorded":
         return None
@@ -686,7 +689,10 @@ def _signal_verified_advisory_group(record: dict) -> bool:
 
 
 def _advisory_recovery(row) -> tuple[bool, str]:
-    record = _recorded_advisory(_advisory_record(row.advisory_ownership_json))
+    ownership = _advisory_record(row.advisory_ownership_json)
+    if ownership.get("state") == "not_launched":
+        return True, "advisory backend was not launched"
+    record = _recorded_advisory(ownership)
     if record is None:
         return False, "advisory ownership is pending or unverified"
     try:
@@ -700,7 +706,7 @@ def _advisory_recovery(row) -> tuple[bool, str]:
         return True, "advisory execution interrupted by a reboot on its owning machine"
     if here["pid_namespace"] != record["pid_namespace"]:
         return False, "advisory PID namespace could not be verified"
-    if not _advisory_controller_gone(record):
+    if record.get("released") is not True and not _advisory_controller_gone(record):
         return False, row.error or "former advisory controller may still own the call"
     if _advisory_group_empty(record):
         return True, "advisory process group exited before terminal persistence"
@@ -738,17 +744,30 @@ def settle_advisory_dispatch(db, execution_id: str, dispatch, *, result_json: Op
     ownership = _advisory_record(row.advisory_ownership_json)
     record = _recorded_advisory(ownership)
     if record is not None and dispatch.started:
-        settled = _advisory_group_empty(record)
         if not dispatch.acknowledged:
             result_json = None
-        reason = ("advisory process group exit could not be proven" if not settled else
-                  "advisory backend exited without a terminal result" if result_json is None else None)
+        deadline = time.monotonic() + ADVISORY_SETTLE_GRACE_SECONDS
+        settled = _advisory_group_empty(record)
+        while not settled and time.monotonic() < deadline:
+            time.sleep(0.05)
+            settled = _advisory_group_empty(record)
+        if not settled:  # released: recovery settles on group exit and keeps the result
+            released = {**record, "released": True, "succeeded": bool(succeeded and result_json is not None)}
+            _router._advisory_update(db, row.id, row.advisory_ownership_json, result_json=result_json,
+                                     advisory_ownership_json=json.dumps(released, separators=(",", ":")),
+                                     error="advisory process group exit could not be proven")
+            db.commit()
+            return
+        reason = "advisory backend exited without a terminal result" if result_json is None else None
     elif (row.advisory_ownership_json == _router.ADVISORY_OWNERSHIP_PENDING and not dispatch.started
           or dispatch.acknowledged and ownership.get("state") == "starting"):
         # Only this dispatch can prove that it refused before attempting a
         # backend launch. A restart never settles a pending/starting row.
         settled = result_json is not None
         reason = None if settled else "advisory ownership is pending or unverified"
+    elif ownership.get("state") == "not_launched":
+        settled = True
+        reason = None if result_json is not None else "advisory backend was not launched"
     else:
         settled, reason = False, "advisory ownership is pending or unverified"
     _write_advisory_outcome(db, row, settled=settled, reason=reason, result_json=result_json, succeeded=succeeded)
@@ -767,7 +786,10 @@ def _reconcile_legacy(db, EstateExecution) -> int:
     for row in rows:
         if row.advisory_ownership_json is not None:
             settled, reason = _advisory_recovery(row)
-            reconciled += _write_advisory_outcome(db, row, settled=settled, reason=reason)
+            kept = _advisory_record(row.advisory_ownership_json)
+            result = row.result_json if kept.get("released") is True else None
+            reconciled += _write_advisory_outcome(db, row, settled=settled, reason=None if settled and result else reason,
+                                                  result_json=result, succeeded=kept.get("succeeded") is True)
             continue
         if row.host_id != this_host:
             row.lifecycle_state = "lost"

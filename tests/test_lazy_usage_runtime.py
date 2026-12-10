@@ -809,7 +809,8 @@ def test_read_timeout_is_clamped_before_existing_worker_boundary(monkeypatch):
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux advisory ownership")
 @pytest.mark.parametrize("fault,expected", [
-    ("before_record", "running"), ("after_record", "interrupted"), ("unproved_exit", "running"),
+    ("before_record", "interrupted"), ("popen_fails", "interrupted"), ("after_record", "interrupted"),
+    ("unproved_exit", "running"),
 ])
 def test_advisory_backend_fault_at_activation_boundary(db, frontier, monkeypatch, tmp_path, fault, expected):
     add, _ = frontier
@@ -822,17 +823,22 @@ def test_advisory_backend_fault_at_activation_boundary(db, frontier, monkeypatch
         "import signal; signal.pause()"
     )
     original_record = estate_router._advance_advisory_ownership
+    exited = []
     if fault == "before_record":
         def kill_before_record(execution_id, expected_ownership, ownership):
             if ownership["state"] == "recorded":
                 assert not marker.exists()
+                time.sleep(0.3)
+                with open(f"/proc/{ownership['pid']}/cmdline", "rb") as handle:
+                    assert handle.read().split(b"\0")[1:4] == [b"-I", b"-S", b"-c"]
                 os.kill(ownership["pid"], signal.SIGKILL)
                 raise OSError("backend killed before ownership commit")
             return original_record(execution_id, expected_ownership, ownership)
 
         monkeypatch.setattr(estate_router, "_advance_advisory_ownership", kill_before_record)
     elif fault == "unproved_exit":
-        monkeypatch.setattr(lane, "_advisory_group_empty", lambda ownership: False)
+        monkeypatch.setattr(lane, "ADVISORY_SETTLE_GRACE_SECONDS", 0.0)
+        monkeypatch.setattr(lane, "_advisory_group_empty", lambda ownership: bool(exited))
 
     def dispatch(task):
         advisory = task["_advisory_dispatch"]
@@ -846,6 +852,15 @@ def test_advisory_backend_fault_at_activation_boundary(db, frontier, monkeypatch
             with pytest.raises(OSError, match="before ownership commit"):
                 estate_router._spawn_advisory_backend([sys.executable, "-c", provider_code, str(marker)],
                                                       claim=claim, start_new_session=True)
+        elif fault == "popen_fails":
+            def refuse(*args, **kwargs):
+                raise OSError("spawn refused")
+
+            with monkeypatch.context() as patch:
+                patch.setattr(estate_router.subprocess, "Popen", refuse)
+                with pytest.raises(OSError, match="spawn refused"):
+                    estate_router._spawn_advisory_backend([sys.executable, "-c", provider_code, str(marker)],
+                                                          claim=claim, start_new_session=True)
         else:
             with estate_router._spawn_advisory_backend(
                 [sys.executable, "-c", provider_code, str(marker)], claim=claim, start_new_session=True,
@@ -872,13 +887,21 @@ def test_advisory_backend_fault_at_activation_boundary(db, frontier, monkeypatch
     assert row.lifecycle_state == expected
     assert row.error and row.result_json is None
     assert row.worker_pid == os.getpid()
-    assert json.loads(row.advisory_ownership_json)["state"] == ("launching" if fault == "before_record" else "recorded")
-    if fault == "before_record":
+    not_launched = fault in {"before_record", "popen_fails"}
+    ownership = json.loads(row.advisory_ownership_json)
+    assert ownership["state"] == ("not_launched" if not_launched else "recorded")
+    assert ownership.get("released") is (True if fault == "unproved_exit" else None)
+    if not_launched:
         assert not marker.exists()
     with pytest.raises(RuntimeError, match="execution id already used"):
         estate_router.AdvisoryDispatch(execution_id).start(LAB)
     lane.reconcile_stale_estate_executions(db, EstateExecution)
     assert db.get(EstateExecution, execution_id).lifecycle_state == expected
+    if fault == "unproved_exit":
+        exited.append(True)
+        lane.reconcile_stale_estate_executions(db, EstateExecution)
+        db.expire_all()
+        assert db.get(EstateExecution, execution_id).lifecycle_state == "interrupted"
 
 
 @pytest.mark.parametrize("ok", [True, False])

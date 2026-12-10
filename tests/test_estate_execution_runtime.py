@@ -257,6 +257,7 @@ def test_sqlite_advisory_ownership_migration_preserves_legacy_rows(runtime_db, m
     ("namespace_unknown", "running", 0),
     ("identity_unavailable", "running", 0),
     ("pending", "running", 0),
+    ("not_launched", "interrupted", 0),
 ])
 def test_advisory_recovery_requires_machine_controller_and_group_proof(
     runtime_db, monkeypatch, scenario, expected, signal_calls,
@@ -275,6 +276,8 @@ def test_advisory_recovery_requires_machine_controller_and_group_proof(
         identity["pid_namespace"] = "different-namespace"
     if scenario == "pending":
         record = {"state": "launching"}
+    if scenario == "not_launched":
+        record = {"state": "not_launched"}
 
     def here():
         if scenario == "identity_unavailable":
@@ -310,6 +313,42 @@ def test_advisory_recovery_requires_machine_controller_and_group_proof(
         assert bool(row.finished_at) == (expected == "interrupted")
         assert row.error and row.result_json is None and row.worker_handle_json is None
     assert bindings == [record] * signal_calls
+
+
+def test_released_advisory_keeps_attested_result_after_late_group_exit(runtime_db, monkeypatch):
+    from src.estate_router import AdvisoryDispatch
+
+    identity = {"host_id": "test-lab", "machine_id": "test-machine", "boot_id": "test-boot",
+                "pid_namespace": "test-namespace"}
+    record = {**identity, "state": "recorded", "pid": 4200, "pgid": 4200, "start_ticks": 4,
+              "proc_inode": 17, "controller_pid": 4100, "controller_start_ticks": 3}
+    exited = []
+    monkeypatch.setattr(estate_router, "_advisory_host_identity", lambda: identity)
+    monkeypatch.setattr(lane, "ADVISORY_SETTLE_GRACE_SECONDS", 0.0)
+    monkeypatch.setattr(lane, "_advisory_controller_gone", lambda ownership: False)
+    monkeypatch.setattr(lane, "_advisory_group_empty", lambda ownership: bool(exited))
+    monkeypatch.setattr(lane, "_signal_verified_advisory_group", lambda ownership: False)
+    with get_db_session() as db:
+        db.add(EstateExecution(id="advisory", objective="synthetic", executor="lazyusage-advisory", provider="codex",
+                               host_id="test-lab", repo_id="odysseus", lifecycle_state="running",
+                               advisory_ownership_json=json.dumps(record)))
+    dispatch = AdvisoryDispatch("advisory")
+    dispatch.started = dispatch.acknowledged = True
+    attested = json.dumps({"ok": True, "executed": True})
+    with get_db_session() as db:
+        lane.settle_advisory_dispatch(db, "advisory", dispatch, result_json=attested, succeeded=True)
+        row = db.get(EstateExecution, "advisory")
+        assert row.lifecycle_state == "running" and row.result_json == attested
+        assert json.loads(row.advisory_ownership_json)["released"] is True
+    with get_db_session() as db:
+        assert lane._reconcile_legacy(db, EstateExecution) == 0
+        assert db.get(EstateExecution, "advisory").lifecycle_state == "running"
+    exited.append(True)
+    with get_db_session() as db:
+        assert lane._reconcile_legacy(db, EstateExecution) == 1
+        row = db.get(EstateExecution, "advisory")
+        assert row.lifecycle_state == "succeeded" and row.result_json == attested and row.finished_at
+        assert row.error is None
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="requires a real Linux process group")

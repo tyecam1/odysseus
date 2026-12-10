@@ -2367,9 +2367,10 @@ def _spawn_advisory_backend(argv: list, *, claim=None, **kwargs):
     execution_id, starting = claim
     ownership = json.loads(starting)
     launching = _advance_advisory_ownership(execution_id, starting, {**ownership, "state": "launching"})
-    reader, writer = os.pipe()
-    proc = None
+    reader = writer = proc = None
+    recorded = False
     try:
+        reader, writer = os.pipe()
         proc = subprocess.Popen([sys.executable, "-I", "-S", "-c", _ADVISORY_EXEC_GATE, str(reader), *argv],
                                 pass_fds=(reader,), **kwargs)
         os.close(reader)
@@ -2382,6 +2383,7 @@ def _spawn_advisory_backend(argv: list, *, claim=None, **kwargs):
             **ownership, "state": "recorded", "pid": proc.pid, "pgid": backend["pgid"],
             "start_ticks": backend["start_ticks"], "proc_inode": backend["proc_inode"],
         })
+        recorded = True
         os.write(writer, b"1")
         return proc
     except BaseException:
@@ -2392,6 +2394,11 @@ def _spawn_advisory_backend(argv: list, *, claim=None, **kwargs):
             writer = None
             with proc:
                 proc.wait()
+        if not recorded:  # gate never opened; conditional update refuses if "recorded" landed
+            try:
+                _advance_advisory_ownership(execution_id, launching, {**ownership, "state": "not_launched"})
+            except Exception:
+                pass
         raise
     finally:
         if reader is not None:
