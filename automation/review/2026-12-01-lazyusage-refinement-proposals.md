@@ -148,6 +148,42 @@ Effect: global test fixtures do not change other tests' teardown order.
 Sketch: one line in the testing guidance; optionally a lint for `monkeypatch` in autouse
 conftest fixtures.
 
+## N. Policy: a NOT YET acceptance parks the rest of the card **[controller]**
+
+On 10 December, a run scoped to odysseus and misumi found no eligible work. Of 34 skipped cards, 11 were
+`awaiting_owner_acceptance`, and 13 cards in all were partial deliveries that the Opus acceptance decision had judged
+NOT YET with a named next step. The remaining increment is never queued again, so each activation falls back on
+approval-gated PhD cards and times out (H).
+Effect: partial deliveries keep moving without owner input, as the decision rule intends.
+Sketch: a NOT YET decision records its next step as the card's next increment, as C2 does for PR residuals; it adds
+no new gate or card type.
+
+## O. Ops: the lab's GitHub credential is invalid **[owner]**
+
+`gh auth status` on the lab reports an invalid token. `merge_evaluation_stage._get` shells out to `gh api`, so on
+10 December every repository in run a6924eb4's activation batch and first periodic sweep parked
+`github_read_unavailable`. Lab writers cannot push either, so the controller republishes each delivery
+tree-identically from the laptop.
+Effect: once fixed, the pipeline can observe real PRs and lab deliveries publish themselves.
+Sketch: the owner re-authenticates `gh` on the lab. Report GitHub read and push auth as a provider state, the way
+Claude's `auth_failed` is reported, so the digest shows it instead of every observation parking silently.
+
+## P. Test hygiene: stacked stages need each other's tests at every integration **[controller]**
+
+Integrating C3 after C2 broke a C3 test: C2 queues an `activation` merge evaluation, so two stages were pending,
+not one. Integrating C4 broke a C4 fence test the same way, and a C2 test once C4 fenced MERGE on the standing grant.
+The conflict specs did not foresee either.
+Effect: stacked deliveries integrate in one pass.
+Sketch: for stacked stages, the gate is the union of every stage's test files. Observer tests assert on a named
+stage id, not on "the only pending entry".
+
+## Q. Test hygiene: one live systemd test flakes in full-suite runs **[controller]**
+
+`tests/test_estate_worker_units_live.py::test_u67_real_unit_setsid_grandchild_keeps_the_cgroup_populated` failed once in
+the C4 full suite and passed on 5 reruns across two commits; no changed file touches it.
+Effect: full-suite gates stop reporting timing noise as failures.
+Sketch: retry live-unit tests once, or run them outside the full-suite gate.
+
 ## Context numbers at writing time
 
 Open PRs: odysseus 16, obsidian-PhD 89 (corrected 2026-12-02; an earlier query was capped at 30), misumi 4. Ledger: 11 awaiting_approval,

@@ -44,6 +44,15 @@ denied_paths:
   - "**/*token*"
   - "**/*password*"
 result_path: docs/runtime-work-packages/2026-12-01-pipeline-c2-fix-round-converter.md
+verification_evidence:
+  - result: "pass"
+    commit_sha: "d6858aabadfa15ed76e689bbc63aedd231273f91"
+    ref: "lab commit b7c8b89de881 (same tree, published as PR #380 head d6858aab): 11199 passed; targeted gate on dev plus this head 534 passed; merged 7f527ea9c71d329427afa4954d01f13949d46051"
+    verified_by: "controller (claude-opus-5-5), 2026-12-10: full pytest suite on the lab in a throwaway worktree at a commit with exactly this tree"
+review_evidence:
+  - verdict: "approve"
+    reviewer_provider: "claude-opus-5-5"
+    ref: "Opus decision 1210 on PR #380 head d6858aab: INDEPENDENT REVIEW APPROVE, cross-family to the Codex author; Sol gpt-6.2-sol CHANGES_REQUIRED (4 P1) adjudicated non-blocking (the approval bypass is unreachable; dispatch is at most once with visible debt)."
 ---
 
 > **Blocked (2026-12-02).** Waits for C1: it extends the C1 evaluator. Move to ready only after the C1 change is merged to dev.
@@ -63,3 +72,10 @@ result_path: docs/runtime-work-packages/2026-12-01-pipeline-c2-fix-round-convert
 **Done-when:** lab suite green; the 3 parked fix-rounds have dispatched follow-ups; every judge decision logged with both citations.
 
 **Stops:** Sol never executes (read-only); only Opus judges residuals; no merge on ambiguous verdicts; PhD/misumi-owner PRs never enter the converter's merge path.
+
+## Progress check (2026-12-10)
+
+- Merged as #380 and deployed on the lab (`deploy/dev-20261210`, rollback `deploy/dev-20261209b`).
+- Acceptance owed (Opus decides under AGENTS.md Decision authority): one live dry-run batch with real PR events. Run a6924eb4 on 2026-12-10 appended dry-run batches for its activation and its first periodic sweep, but every repository parked `github_read_unavailable`: the lab's `gh` credential is invalid (finding O). Next step: once the owner re-authenticates `gh` on the lab, read one activation's batch and record it here.
+- Nothing goes live before the C4 enablement conditions N1-N7.
+- At next touch: reset a stranded `fix_dispatched` row.
