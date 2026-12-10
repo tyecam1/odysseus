@@ -70,7 +70,7 @@ verification_evidence:
     verified_by: "controller (claude-opus-5-5), 2026-12-10: full pytest suite on the lab in a throwaway worktree at exactly this commit"
   - result: "pass"
     commit_sha: "1035f01bb21e49591133ffb1faffe673f7a1c2d3"
-    ref: "lab suite at exactly this lab delivery commit (execution 61474485): 11258 passed, 47 skipped, 5 xfailed, exit 0; cherry-picked unchanged onto dev as 3d840319 (11258), Opus FIX at b5e35d69 (11259), merged as #399 (42170fc6)"
+    ref: "lab suite at exactly this lab delivery commit (execution 61474485): 11258 passed, 47 skipped, 5 xfailed, exit 0; cherry-picked unchanged onto dev as 3d840319 (11258; published as #399 head 43be1430), Opus FIX at lab b5e35d69 (published tree-identically as #399 head 0037024b, which Sol approved as the fix delta) (11259), merged as #399 (42170fc6)"
     verified_by: "controller (claude-opus-5-5), 2026-12-10: full pytest suite on the lab in a throwaway worktree at exactly this commit"
 review_evidence:
   - verdict: approve
@@ -238,4 +238,4 @@ Treat a work item as occupying a WIP slot from the **first admitted substantive 
 
 ## Progress check (2026-12-10, after #399 and #404)
 
-- Steps 2, 3 and 6 merged as #395 and #399; the WIP cap stays off by default. The liveness card's advisory-ownership fault tests merged as #404, so plan steps 4-5 and the two-slot canary may proceed (Opus decisions on #399 and #404). The `acceptance_decision` above supersedes the spent #398 decision.
+- Steps 2, 3 and 6 merged as #395 and #399; the WIP cap stays off by default. The liveness card's plan step 4 fault tests (launch crash, replay refusal, controller restart, legacy rows, not_launched and released settlement) merged in #404 and passed in the full lab suite at 882e5f9d (11285 passed, exit 0). The Opus decision on #404 states that plan steps 4-5 of this card may proceed after that merge and its deploy; the liveness card's remaining items are hardening residuals, recorded in its own next step. The `acceptance_decision` above supersedes the spent #398 decision.
