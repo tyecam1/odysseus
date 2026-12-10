@@ -47,12 +47,12 @@ result_path: docs/runtime-work-packages/2026-12-01-pipeline-c4-owner-veto-audit.
 verification_evidence:
   - result: "pass"
     commit_sha: "6f621f3d6ef027fa3e5702711506b9eb76ced86e"
-    ref: "lab merge commit 9d84214f (I2 integration onto dev after #380 and #381, with F-C4; tree 63420752 equals PR #382 head 6f621f3d): 11216 passed, 47 skipped, 5 xfailed, 1 failed (test_u67, a live systemd cgroup timing test; reruns 3/3 pass here and 2/2 on dev; finding Q); targeted 674 passed; the F-C4 regression test fails before the fix and passes after; merged 8bf75db7c77b12d13d052978ec59b5e768d979ae"
+    ref: "lab merge commit 9d84214f (I2 integration onto dev after #380 and #381, with F-C4; tree 63420752 equals PR #382 head 6f621f3d): second full run 11217 passed, 47 skipped, 5 xfailed, exit 0 (the first full run had 1 failure, test_u67, a live systemd cgroup test that passed on 5 reruns; finding Q); targeted 674 passed; the F-C4 regression test fails before the fix and passes after; merged 8bf75db7c77b12d13d052978ec59b5e768d979ae"
     verified_by: "controller (claude-opus-5-5), 2026-12-10: full pytest suite on the lab in a throwaway worktree at a commit with exactly this tree"
 review_evidence:
   - verdict: "approve"
     reviewer_provider: "claude-opus-5-5"
-    ref: "Opus decision 1210 on PR #382: INDEPENDENT REVIEW APPROVE_AFTER_FIX (F-C4: raw policy to the evaluation, grant checked once at the fence; S0 digest fact dormant until N4). Sol gpt-6.2-sol on the I2 and F-C4 lines at 6f621f3d: APPROVE (one P2 on the new test's stub)."
+    ref: "Opus decision 1210 on PR #382: INDEPENDENT REVIEW APPROVE_AFTER_FIX (F-C4: raw policy to the evaluation, grant checked once at the fence; S0 digest fact dormant until N4). Sol gpt-6.2-sol on the I2 and F-C4 lines at 6f621f3d: APPROVE (one P2 on the new test's stub). The APPROVE_AFTER_FIX condition is discharged at this head: F-C4 is in 6f621f3d, and its regression test fails before the fix and passes after."
 ---
 
 > **Blocked (2026-12-02).** Waits for C1: it audits and vetoes C1 merges. Move to ready only after the C1 change is merged to dev.
@@ -76,7 +76,7 @@ review_evidence:
 ## Progress check (2026-12-10)
 
 - Merged as #382 and deployed on the lab (`deploy/dev-20261210`, rollback `deploy/dev-20261209b`).
-- Acceptance owed (Opus decides under AGENTS.md Decision authority): one live dry-run batch with real PR events. Run a6924eb4 on 2026-12-10 appended dry-run batches for its activation and its first periodic sweep, but every repository parked `github_read_unavailable`: the lab's `gh` credential is invalid (finding O). Next step: once the owner re-authenticates `gh` on the lab, read one activation's batch and record it here.
+- Next evidence item: one live dry-run batch with real PR events. Acceptance against the card's full done-when stays with the Opus acceptance decision (AGENTS.md Decision authority). Run a6924eb4 on 2026-12-10 appended dry-run batches for its activation and its first periodic sweep, but every repository parked `github_read_unavailable`: the lab's `gh` credential is invalid (finding O). Next step: once the owner re-authenticates `gh` on the lab, read one activation's batch and record it here.
 - Nothing goes live before the C4 enablement conditions N1-N7.
 - Enablement list amended (Opus 1210): N1 removes C4's standing grant; N2 covers C3's sweep scheduler and C4's post-read fence; N4 makes the publisher re-read the S0 veto at action, and only then does the digest advertise S0; new N7: the audit resolves receipt ids against their source records.
 - At next touch: require `action` in `is_dry_run_batch`; limit `_merge_history` to runs with a live batch.

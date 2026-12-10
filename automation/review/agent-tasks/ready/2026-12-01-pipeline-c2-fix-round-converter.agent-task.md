@@ -76,6 +76,6 @@ review_evidence:
 ## Progress check (2026-12-10)
 
 - Merged as #380 and deployed on the lab (`deploy/dev-20261210`, rollback `deploy/dev-20261209b`).
-- Acceptance owed (Opus decides under AGENTS.md Decision authority): one live dry-run batch with real PR events. Run a6924eb4 on 2026-12-10 appended dry-run batches for its activation and its first periodic sweep, but every repository parked `github_read_unavailable`: the lab's `gh` credential is invalid (finding O). Next step: once the owner re-authenticates `gh` on the lab, read one activation's batch and record it here.
+- Next evidence item: one live dry-run batch with real PR events. Acceptance against the card's full done-when stays with the Opus acceptance decision (AGENTS.md Decision authority). Run a6924eb4 on 2026-12-10 appended dry-run batches for its activation and its first periodic sweep, but every repository parked `github_read_unavailable`: the lab's `gh` credential is invalid (finding O). Next step: once the owner re-authenticates `gh` on the lab, read one activation's batch and record it here.
 - Nothing goes live before the C4 enablement conditions N1-N7.
 - At next touch: reset a stranded `fix_dispatched` row.
