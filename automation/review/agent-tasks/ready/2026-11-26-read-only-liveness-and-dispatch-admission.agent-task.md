@@ -102,13 +102,13 @@ Source: the 2026-12-07 Opus NOT YET (PR #372) and a Sol (gpt-6.2-sol) consultati
 6. Result document: append a stage-1 section with the findings, the fault-test output and the actual model from Codex's `model:` line. Keep the approved design text as it is.
 
 **Done when.**
-- Fault tests pass: a killed backend leaves no `running` row, including after an exception before terminal persistence and while the shared control-plane PID is alive; the settlement is a conditional update.
+- Fault tests pass: once ownership is recorded, a killed backend leaves no `running` row after its process group is proven empty, including after an exception before terminal persistence and while the shared control-plane PID is alive; the settlement is a conditional update. A backend killed before ownership is recorded leaves its pending row unresolved.
 - Replay of the same execution id is refused after an interruption, with no second provider launch.
 - A control-plane restart in the middle of a run (not only a killed backend) is reconciled from the recorded identity: same boot, verified group cleaned and recorded as interrupted with unknown usage; changed boot id on the same host settled without a signal; a reconciler on another host, or ambiguous identity, leaves the row unresolved and never signals.
 - Switch-off regression: rows created before the new field, and synchronous advisory results on success and failure, keep their current behaviour and result shape; the legacy 180 s timeout is unchanged. The fault tests above run against a newly admitted advisory row at that legacy timeout. This is the review's second finding.
 - Focused tests pass, then one full lab suite run is green. The result document records the actual model.
 
-**Stops.** No liveness switch, bounds derivation, inactivity timer, HTTP submit or polling, idempotency key or activation-deadline propagation (plan steps 2-3; the Sol finding about the deadline's clock basis belongs there). No concurrency or admission change. No approval or delegation code. Never kill a process whose identity is not proven. Keep hostnames, boot ids, PIDs, usernames and absolute paths out of the repository text; the tests use synthetic values.
+**Stops.** The long-read, silent-hang and bounds-agreement fault tests (plan step 3 and the Verification section below) are deferred to plan steps 2-3 for this dispatch. No liveness switch, bounds derivation, inactivity timer, HTTP submit or polling, idempotency key or activation-deadline propagation (plan steps 2-3; the Sol finding about the deadline's clock basis belongs there). No concurrency or admission change. No approval or delegation code. Never kill a process whose identity is not proven. Keep hostnames, boot ids, PIDs, usernames and absolute paths out of the repository text; the tests use synthetic values.
 
 ## Plan (written 2026-11-26 by the controller; step 0 is to verify it against HEAD)
 **Goal in one line.** Replace the fixed read-only deadline with an inactivity timeout plus a ceiling that every layer agrees on, and settle advisory rows safely; admission control stays with the parallel-dispatch card.
