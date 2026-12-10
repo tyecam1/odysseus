@@ -363,6 +363,39 @@ def test_not_yet_dispatches_only_the_next_step(db, frontier, monkeypatch, pendin
     assert worker.verbs().count("start") == 1
 
 
+
+def _forget_delivery_sha(db, run_id, ref):
+    run = db.get(LazyUsageRun, run_id)
+    ledger = dict(run.checkpoint["ledger"])
+    ledger[ref] = {key: value for key, value in ledger[ref].items() if key != "delivery_sha"}
+    rt._checkpoint(run, ledger=ledger)        # an entry written before delivery_sha was recorded
+    db.commit()
+
+
+@pytest.mark.parametrize("debt_commit", ["a" * 40, "b" * 40])
+def test_not_yet_binds_a_legacy_ledger_entry_through_its_acceptance_debt(
+        db, frontier, monkeypatch, pending_increment, debt_commit):
+    add, _ = frontier
+    ref = add(write=True, **pending_increment)["ref"]
+    worker = write_setup(db, monkeypatch)
+    run_id = activate(db)
+    debt = record_pending_delivery(db, run_id, ref)
+    if debt_commit != debt["commit_sha"]:
+        run = db.get(LazyUsageRun, run_id)
+        rt._set_review_debts(run, [{**debt, "commit_sha": debt_commit}])
+        db.commit()
+    _forget_delivery_sha(db, run_id, ref)
+    monkeypatch.setattr(rt, "delegation_preflight", lambda units: {"ok": True})
+    result = rt.advance(db, run_id)
+    if debt_commit == "a" * 40:
+        assert result["owed_reviews"] == []
+        assert result["checkpoint"]["task_ref"] == ref
+        assert result["checkpoint"]["write_scope"]["allowed"] == ["src/nested/parser.py"]
+        assert worker.verbs().count("start") == 1
+    else:
+        assert any(d["gate"] == "owner_acceptance" for d in result["owed_reviews"])
+        assert worker.verbs().count("start") == 0
+
 @pytest.mark.parametrize("case", [
     "no_decision", "missing_sol", "missing_opus", "wrong_reviewer", "wrong_judge",
     "wrong_review_sha", "wrong_judge_execution", "wrong_verdict", "stale_decision", "wrong_debt", "same_sha_replay",

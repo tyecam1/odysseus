@@ -549,8 +549,16 @@ def _acceptance_increment(run, task_ref, meta):
         return None
     delivery = (run.checkpoint.get("ledger") or {}).get(task_ref) or {}
     execution_id, sha = decision.get("execution_id"), decision.get("commit_sha")
+    delivered = delivery.get("delivery_sha")
+    if not delivered:
+        # Ledger entries written before delivery_sha was recorded (finding S): the delivery's commit is the one
+        # its own acceptance debt carries, and only one unambiguous commit for this execution counts.
+        commits = {d.get("commit_sha") for d in run.checkpoint.get("owed_reviews", [])
+                   if _task_key(d.get("task_ref") or "?:?") == _task_key(task_ref)
+                   and d.get("acceptance_after_verification") is True and d.get("execution_id") == execution_id}
+        delivered = commits.pop() if len(commits) == 1 else None
     if (not merge_evaluator._text(execution_id) or execution_id != delivery.get("execution_id")
-            or not merge_evaluator._sha(sha) or sha != delivery.get("delivery_sha")):
+            or not merge_evaluator._sha(sha) or sha != delivered):
         return None
     allowed, paths = meta.get("allowed_paths"), decision.get("next_step_paths")
     if (not merge_evaluator._text(decision.get("next_step")) or not isinstance(paths, list) or not paths
@@ -711,6 +719,11 @@ def _resolve_met_debts(run, task_ref, frontier):
     kept = []
     owed = run.checkpoint.get("owed_reviews", [])
     increment = _acceptance_increment(run, task_ref, meta)
+    ledger = run.checkpoint.get("ledger") or {}
+    if increment is not None and not (ledger.get(task_ref) or {}).get("delivery_sha"):
+        # A legacy entry was bound through its acceptance debt (finding S). Record that commit on the entry now,
+        # because retiring the debt below removes the only other copy and dispatch must still see the binding.
+        _checkpoint(run, ledger={**ledger, task_ref: {**ledger[task_ref], "delivery_sha": increment["commit_sha"]}})
 
     def decided(debt):
         return (increment is not None and debt.get("execution_id") == increment["execution_id"]
