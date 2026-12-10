@@ -73,7 +73,10 @@ def setup_lazy_usage_routes():
                 run = db.query(LazyUsageRun).filter_by(created_by=owner).order_by(LazyUsageRun.created_at.desc()).first()
             view = runtime.run_dict(run) if run else {"state": None, "counters": {}, "budgets": {},
                                                      "checkpoint": {}, "owed_reviews": []}
-            return {**view, "wip": runtime.wip_status(db, owner, run)}
+            wip = runtime.wip_status(db, owner, run)
+            if "wip_denials" in view["checkpoint"]:
+                view["checkpoint"] = {**view["checkpoint"], "wip_denials": wip["denial_reasons"]}
+            return {**view, "wip": wip}
 
     @router.post("/wip/park")
     def park_work_item(request: Request, payload: WorkItemParking):

@@ -8,7 +8,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
-from sqlalchemy import inspect
+from sqlalchemy import create_engine, inspect
+from sqlalchemy.orm import sessionmaker
 
 from tests.helpers.import_state import clear_fake_database_modules
 from tests.helpers.sqlite_db import make_temp_sqlite
@@ -975,11 +976,18 @@ def _finish_wip_card(task, records, **changes):
 
 @pytest.mark.parametrize("cap", [None, 2])
 def test_wip_owner_cap_and_status_across_activations(db, frontier, monkeypatch, cap):
+    from src import provider_usage
+
     add, _ = frontier
     for name in ("a", "b", "c"):
         add(name, write=bool(cap and name == "c"))
+    now = datetime.now(timezone.utc)
+    reading = {"source": provider_usage.LIVE_SOURCE, "confidence": "provider-stated",
+               "windows": [{"window_minutes": 300, "used_percent": 80,
+                            "resets_at": (now + timedelta(seconds=30)).isoformat()}]}
+    monkeypatch.setattr(provider_usage, "codex_windows_cached", lambda: reading)
+    assert provider_usage.dispatch_block("codex", write=True, now=now.timestamp()) is None
     monkeypatch.setattr(estate_router, "run_task", lambda task: read_result())
-    monkeypatch.setattr(rt, "_usage_block", lambda *args: None)
     monkeypatch.setattr(park_lease_ops, "park_with_worktree", fail_dispatch)
     assert client(["estate:execute"], None).post(
         "/api/lazy-usage/start", json={"max_active_work_items_per_operator": 2}).status_code == 403
@@ -994,9 +1002,14 @@ def test_wip_owner_cap_and_status_across_activations(db, frontier, monkeypatch, 
     assert status["usage"]["dispatches"] == (cap or 3)
     assert status["wip"]["active_items"] == (cap or 3)
     assert status["wip"]["cap"] == cap
-    assert status["wip"]["denial_reasons"] == (
-        {"odysseus:ready/c.md": "max_active_work_items_per_operator"} if cap else {})
+    denials = status["wip"]["denial_reasons"]
     if cap:
+        assert set(denials) == {"odysseus:ready/c.md"}
+        denial = denials["odysseus:ready/c.md"]
+        assert denial["reason"] == "max_active_work_items_per_operator"
+        assert denial["run_id"] == run_id
+        assert now <= datetime.fromisoformat(denial["at"]).replace(tzinfo=timezone.utc) <= datetime.now(timezone.utc)
+        assert status["checkpoint"]["in_flight_execution_id"] is None
         assert {item["stage"] for item in status["wip"]["items"]} == {"owner_acceptance"}
         rt.stop_run(db, run_id, "operator")
         with cdb.SessionLocal() as restarted:
@@ -1009,6 +1022,8 @@ def test_wip_owner_cap_and_status_across_activations(db, frontier, monkeypatch, 
         assert other.get("/api/lazy-usage/status").json()["wip"]["active_items"] == 1
         assert other.get("/api/lazy-usage/status").json()["wip"]["cap"] is None
         assert reader.get("/api/lazy-usage/status").json()["wip"]["active_items"] == 2
+    else:
+        assert denials == {}
 
 
 def test_wip_reservation_serializes_clients_and_preserves_card_identity(db, frontier):
@@ -1048,22 +1063,91 @@ def test_wip_opt_in_grandfathers_open_legacy_attempts(db, frontier):
     add, _ = frontier
     old_id = activate(db)
     old = db.get(LazyUsageRun, old_id)
-    ledger = {add(name)["ref"]: {"revision": name, "execution_id": name, "outcome": "unverified"}
-              for name in ("a", "b")}
-    rt._checkpoint(old, ledger=ledger)
+    ledger = {add("a")["ref"]: {"revision": "a", "execution_id": "a", "outcome": "unverified"}}
+    attempted = {add("b")["ref"]: "b"}
+    rt._checkpoint(old, ledger=ledger, attempted=attempted)
     db.commit()
     rt.stop_run(db, old_id, "operator")
     new_id = rt.activate_run(db, "operator", max_active_work_items_per_operator=1)["id"]
     status = rt.wip_status(db, "operator")
     assert (status["active_items"], status["cap"]) == (2, 1)
+    assert {item["task_id"]: item["execution_id"] for item in status["items"]} == {"a": "a", "b": None}
     run = db.get(LazyUsageRun, new_id)
     assert rt._reserve_wip(db, run, add("c"), {"task_id": "c"}, "new",
                            rt.refresh_frontier(["odysseus"])) == (None, "max_active_work_items_per_operator")
 
 
-def test_wip_releases_only_on_exact_verified_and_shipped_delivery(db, frontier, monkeypatch):
+def test_wip_opt_in_inherits_aged_out_review_debt_at_cap(db, frontier, monkeypatch):
+    add, _ = frontier
+    old = db.get(LazyUsageRun, activate(db))
+    aged, handoff, new = (add(name) for name in ("a-debt", "b-handoff", "c-new"))
+    monkeypatch.setattr(rt, "LEDGER_MAX", 1)
+    rt._ledger_put(old, aged["ref"], "old-revision", "implementation", "unverified", "old-execution")
+    rt._checkpoint(old, owed_reviews=[{"task_ref": aged["ref"], "task_id": "a-debt",
+                                     "gate": "verification", "evidence_gap": True}])
+    rt._ledger_put(old, handoff["ref"], "handoff-revision", "protected_handoff", "protected_handoff")
+    _edit_wip_card(_wip_card_path(handoff), executor="human")
+    assert aged["ref"] not in old.checkpoint["ledger"]
+    db.commit()
+    rt.stop_run(db, old.id, "operator")
+
+    run_id = rt.activate_run(db, "operator", max_active_work_items_per_operator=1)["id"]
+    monkeypatch.setattr(estate_router, "run_task", fail_dispatch)
+    advanced = rt.advance(db, run_id)
+    assert advanced["usage"]["dispatches"] == 0
+    status = rt.wip_status(db, "operator", db.get(LazyUsageRun, run_id))
+    assert status["active_items"] == status["cap"] == 1
+    assert [(item["task_ref"], item["execution_id"]) for item in status["items"]] == [(aged["ref"], None)]
+    assert status["denial_reasons"][new["ref"]]["reason"] == "max_active_work_items_per_operator"
+    _edit_wip_card(_wip_card_path(aged), protected_gate="people-consent")
+    response = client(["estate:execute"]).post(
+        "/api/lazy-usage/wip/park", json={"task_ref": aged["ref"], "evidence": "consent request filed",
+                                         "next_step": "Resume after consent"})
+    assert response.status_code == 409 and "unsettled" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("history", ["ledger", "debt", "id_only_debt"])
+def test_wip_opt_in_fails_closed_on_unresolved_history(db, frontier, history):
+    old = db.get(LazyUsageRun, activate(db))
+    ref = "odysseus:ready/missing.md"
+    if history == "ledger":
+        rt._checkpoint(old, ledger={ref: {"revision": "old"}})
+    else:
+        debt = {"task_ref": ref} if history == "debt" else {"task_id": "missing"}
+        rt._checkpoint(old, owed_reviews=[debt])
+    db.commit()
+    rt.stop_run(db, old.id, "operator")
+    response = client(["estate:execute"]).post(
+        "/api/lazy-usage/start", json={"max_active_work_items_per_operator": 1})
+    assert response.status_code == 409
+    assert "could not resolve" in response.json()["detail"]
+    status = rt.wip_status(db, "operator")
+    assert status["active_items"] == 0 and status["cap"] is None
+    assert db.query(LazyUsageRun).count() == 1
+
+
+def test_wip_terminal_card_with_legacy_acceptance_keeps_slot(db, frontier):
     add, records = frontier
-    task = add("a", write=True, verification_route="V3_INDEPENDENT_MODEL_ADJUDICATION", requires_deployment=True)
+    task = add("a")
+    run_id = rt.activate_run(db, "operator", max_active_work_items_per_operator=1)["id"]
+    run = db.get(LazyUsageRun, run_id)
+    snapshot = rt.refresh_frontier(["odysseus"])
+    meta, body = rt._contract(snapshot, task)
+    rt._reserve_wip(db, run, task, meta, rt.card_revision(meta, body), snapshot)
+    db.commit()
+    _finish_wip_card(task, records, acceptance_evidence=["Legacy owner acceptance"])
+
+    rt._reconcile_wip(db, run, rt.refresh_frontier(["odysseus"]))
+    status = client(["estate:read"]).get("/api/lazy-usage/status").json()["wip"]
+    assert status["active_items"] == 1
+    assert status["items"][0]["stage"] == "legacy_acceptance"
+
+
+@pytest.mark.parametrize("requires_deployment", [True, False])
+def test_wip_releases_only_on_exact_verified_and_shipped_delivery(db, frontier, monkeypatch, requires_deployment):
+    add, records = frontier
+    task = add("a", write=True, verification_route="V3_INDEPENDENT_MODEL_ADJUDICATION",
+               requires_deployment=requires_deployment)
     new_task = add("b")
     run_id = rt.activate_run(db, "operator", max_active_work_items_per_operator=1)["id"]
     run = db.get(LazyUsageRun, run_id)
@@ -1098,8 +1182,13 @@ def test_wip_releases_only_on_exact_verified_and_shipped_delivery(db, frontier, 
     assert stage(acceptance_evidence=[{**evidence, "commit_sha": merge_sha}]) == "owner_acceptance"
     assert stage(acceptance_evidence=[evidence]) == "merge"
     assert stage(acceptance_evidence=[{**evidence, "merge_sha": merge_sha, "deployment": "not_required"}]) == "deployment"
-    _edit_wip_card(done, acceptance_evidence=[{**evidence, "merge_sha": merge_sha,
-                                               "deployed_sha": merge_sha, "deployment_ref": "smoke"}])
+    if requires_deployment:
+        assert stage(acceptance_evidence=[{**evidence, "merge_sha": merge_sha, "deployment": "not_required",
+                                           "deployment_ref": "owner disposition"}]) == "deployment"
+        shipment = {"deployed_sha": merge_sha, "deployment_ref": "smoke"}
+    else:
+        shipment = {"deployment": "not_required", "deployment_ref": "owner disposition"}
+    _edit_wip_card(done, acceptance_evidence=[{**evidence, "merge_sha": merge_sha, **shipment}])
     monkeypatch.setattr(estate_router, "run_task", lambda task: read_result())
     monkeypatch.setattr(rt, "_usage_block", lambda *args: None)
     assert rt.advance(db, run_id)["checkpoint"]["task_ref"] == new_task["ref"]
@@ -1123,8 +1212,13 @@ def test_wip_parked_card_survives_restart_and_readmits_first_within_cap(db, fron
     assert client(["estate:execute"], "another").post(path, json=request).status_code == 409
     assert writer.post(path, json=request).status_code == 200
     second = add("a-current")
-    with cdb.SessionLocal() as restarted:
-        assert rt.advance(restarted, run_id)["checkpoint"]["task_ref"] == second["ref"]
+    restart_engine = create_engine(db.get_bind().url)
+    restart_factory = sessionmaker(bind=restart_engine, autoflush=False)
+    try:
+        with restart_factory() as restarted:
+            assert rt.advance(restarted, run_id)["checkpoint"]["task_ref"] == second["ref"]
+    finally:
+        restart_engine.dispose()
     status = writer.get("/api/lazy-usage/status").json()["wip"]
     assert status["active_items"] == status["parked_unfinished"] == 1
     parked = next(item["parking"] for item in status["items"] if item["state"] == "parked")
@@ -1134,14 +1228,18 @@ def test_wip_parked_card_survives_restart_and_readmits_first_within_cap(db, fron
     _edit_wip_card(_wip_card_path(first), protected_gate=None, title="Consent recorded")
     add("b-new")
     paused = rt.advance(db, run_id)
-    assert paused["checkpoint"]["wip_denials"][first["ref"]] == "max_active_work_items_per_operator"
+    assert paused["checkpoint"]["wip_denials"][first["ref"]]["reason"] == "max_active_work_items_per_operator"
     item = db.get(cdb.LazyUsageWorkItem, ("operator", "odysseus", "a-current"))
     _finish_wip_card(second, records, acceptance_evidence=[
         {"ref": "accepted advisory result", "task_revision": item.revision, "execution_id": item.execution_id}])
+    rt._reconcile_wip(db, db.get(LazyUsageRun, run_id), rt.refresh_frontier(["odysseus"]))
+    below_cap = writer.get("/api/lazy-usage/status").json()
+    assert below_cap["wip"]["active_items"] == 0
+    assert below_cap["wip"]["denial_reasons"] == below_cap["checkpoint"]["wip_denials"] == {}
     rt.resume_run(db, run_id, "operator")
     assert rt.advance(db, run_id)["checkpoint"]["task_ref"] == first["ref"]
     status = writer.get("/api/lazy-usage/status").json()["wip"]
-    assert status["active_items"] == 1 and status["parked_unfinished"] == 0
+    assert status["active_items"] == 1 and status["parked_unfinished"] == 0 and status["denial_reasons"] == {}
 
 
 def test_wip_parking_fences_preparation_and_records_third_park_exception(db, frontier):
