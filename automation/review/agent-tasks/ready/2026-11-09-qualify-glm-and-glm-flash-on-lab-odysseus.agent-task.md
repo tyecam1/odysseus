@@ -93,14 +93,14 @@ review_evidence:
     commit_sha: "1349b85daa886c25f0b3235b3561a3518405d653"
     execution_id: "2fe351ec-a841-4da8-be55-1fb762d2544f"
     verdict: "NOT_YET"
-    summary: "Opus acceptance decision of 2026-12-09 on this delivery (PR #363, merged a764c3a4 after controller fixes at head 843f847f): NOT YET. Standard GLM is addressable and attested (glm-5.3); unmet are the Flash sentinel with checked exit code and verified model identity, and the currency gate for both models."
+    summary: "Opus acceptance decision of 2026-12-09 on this delivery: NOT YET. Opus assessed the merged state of PR #363 (merge a764c3a4, head 843f847f, after controller fixes); this row carries the legacy ledger delivery commit 1349b85d, which is tree-identical to the pre-fix head 097051f0, because the decision binds to the delivery's own debt commit. Standard GLM is addressable and attested (glm-5.3); unmet are the Flash sentinel with checked exit code and verified model identity, and the currency gate for both models."
 acceptance_decision:
   outcome: "not_yet"
   execution_id: "2fe351ec-a841-4da8-be55-1fb762d2544f"
   commit_sha: "1349b85daa886c25f0b3235b3561a3518405d653"
   review_ref: "sol-pr363-097051f0-20261207"
   judge_ref: "opus-acceptance-glm-20261209"
-  next_step: "Run one lab dispatch with working transport: read the launcher-owned authenticated model catalogue; run exact-input sentinel and /api/estate/run canaries for the newest standard GLM and for GLM Flash, recording exit status and verified model identity in the evidence record; if both pass, open a governed config change qualifying them for read-only roles only. Do not enable write mode or failover here, and do not claim Flash qualified without its own passing canary. The write-mode and quota-only failover pilot is decided by the chain, not in this step."
+  next_step: "Run one lab dispatch with working transport: read the launcher-owned authenticated model catalogue; run exact-input sentinel and /api/estate/run canaries for the newest standard GLM and for GLM Flash, recording exit status and verified model identity in the evidence record; if both pass, open a governed config PR qualifying them for read-only roles only. Do not enable write mode or failover here, and do not claim Flash qualified without its own passing canary. The write-mode and quota-only failover pilot is decided by the chain, not in this step."
   next_step_paths:
     - "config/models.yaml"
     - "config/estate.yaml"
