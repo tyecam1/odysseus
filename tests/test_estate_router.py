@@ -5,7 +5,10 @@ Uses a fixture config dir (not the real repo config/) so these tests don't
 break when the real estate/models registries change, and don't depend on
 this machine's actual hostname/tailnet state.
 """
+import json
 import socket
+import subprocess
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
@@ -1694,6 +1697,79 @@ def test_dispatch_read_only_grounds_codex_in_the_named_repo(fixture_config, monk
 
     estate_router._dispatch_read_only("test-lab", "codex", {"objective": "fix the bug", "repo": "test-repo"})
     assert captured["repo_id"] == "test-repo"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="requires the Linux launch gate")
+@pytest.mark.parametrize("exit_code", [0, 7])
+def test_owned_codex_dispatch_preserves_worker_protocol_and_synchronous_result(
+    fixture_config, runtime_db, monkeypatch, tmp_path, exit_code,
+):
+    from core.database import EstateExecution, get_db_session
+    from src import estate_write_lane
+
+    marker = tmp_path / "provider-launches"
+    launcher = tmp_path / "test-codex"
+    launcher.write_text(f"#!{sys.executable}\n" + """
+import json, os, sqlite3, sys
+from pathlib import Path
+with sqlite3.connect(os.environ['TEST_ADVISORY_DB']) as db:
+    raw, handle = db.execute('select advisory_ownership_json, worker_handle_json from estate_executions').fetchone()
+ownership = json.loads(raw)
+assert handle is None and ownership['state'] == 'recorded'
+assert ownership['pid'] == os.getpid() == os.getpgid(0)
+assert '--sandbox' in sys.argv and sys.argv[sys.argv.index('--sandbox') + 1] == 'read-only'
+assert sys.stdin.read() == ''
+with open(os.environ['TEST_ADVISORY_MARKER'], 'a') as marker:
+    marker.write('launched\\n')
+Path(sys.argv[sys.argv.index('-o') + 1]).write_text('test answer')
+sys.exit(int(os.environ['TEST_ADVISORY_EXIT']))
+""")
+    launcher.chmod(0o700)
+    with get_db_session() as db:
+        database = db.get_bind().url.database
+        db.add(EstateExecution(id="advisory", objective="synthetic", executor="lazyusage-advisory", provider="codex",
+                               host_id="test-lab", repo_id="test-repo", lifecycle_state="running",
+                               advisory_ownership_json=estate_router.ADVISORY_OWNERSHIP_PENDING))
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{database}")
+    monkeypatch.setenv("TEST_ADVISORY_DB", database)
+    monkeypatch.setenv("TEST_ADVISORY_MARKER", str(marker))
+    monkeypatch.setenv("TEST_ADVISORY_EXIT", str(exit_code))
+    real_popen = subprocess.Popen
+
+    def worker_with_test_provider(argv, **kwargs):
+        assert "_run_owned_advisory_worker" in argv[2]
+        setup = f"""
+from pathlib import Path
+from src import estate_router as router, estate_worker as worker
+router.current_host_id = lambda: 'test-lab'
+router.provider_allows_dispatch = lambda provider, launch_timeout: {{'allowed': launch_timeout == 180.0, 'outcome_id': 'synthetic'}}
+router._codex_available = lambda: (True, {str(launcher)!r})
+router.resolve_latest_codex_model = lambda binary: 'test-model'
+router._record_provider_outcome = lambda *args: None
+worker._SPOOL_ROOT = Path({str(tmp_path / 'spool')!r})
+"""
+        return real_popen([*argv[:2], setup + argv[2], *argv[3:]], **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", worker_with_test_provider)
+    dispatch = estate_router.AdvisoryDispatch("advisory")
+    task = {"objective": "synthetic", "_advisory_dispatch": dispatch}
+    result = estate_router._dispatch_read_only("test-lab", "codex", task)
+    assert result["placement"] == {"routed_host": "test-lab", "executed_host": "test-lab", "attested": True,
+                                   "observed_host": None, "transport": "local"}
+    assert result["ok"] == (exit_code == 0) and result["exit_code"] == exit_code
+    if exit_code == 0:
+        assert result["output"] == "test answer"
+    retry = estate_router._dispatch_read_only("test-lab", "codex", {
+        **task, "_advisory_dispatch": estate_router.AdvisoryDispatch("advisory"),
+    })
+    assert retry["error_code"] == "authority_denied"
+    assert marker.read_text().splitlines() == ["launched"]
+    with get_db_session() as db:
+        estate_write_lane.settle_advisory_dispatch(db, "advisory", dispatch, result_json=json.dumps(result),
+                                                  succeeded=result["ok"])
+        row = db.get(EstateExecution, "advisory")
+        assert row.lifecycle_state == ("succeeded" if exit_code == 0 else "failed")
+        assert json.loads(row.result_json) == result
 
 
 def test_dispatch_read_only_without_repo_field_passes_no_repo_id(fixture_config, monkeypatch):

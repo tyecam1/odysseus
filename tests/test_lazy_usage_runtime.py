@@ -2,7 +2,11 @@
 import asyncio
 import json
 import os
+import signal
+import subprocess
+import sys
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -801,6 +805,125 @@ def test_read_timeout_is_clamped_before_existing_worker_boundary(monkeypatch):
             (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()})
     assert result["executed"] is False
     assert result["error_code"] == "activation_deadline_exhausted"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux advisory ownership")
+@pytest.mark.parametrize("fault,expected", [
+    ("before_record", "interrupted"), ("popen_fails", "interrupted"), ("after_record", "interrupted"),
+    ("unproved_exit", "running"),
+])
+def test_advisory_backend_fault_at_activation_boundary(db, frontier, monkeypatch, tmp_path, fault, expected):
+    add, _ = frontier
+    add()
+    monkeypatch.setattr(estate_router, "owns_advisory_on_lab", lambda host: host == LAB)
+    execution_ids = []
+    marker = tmp_path / "provider-started"
+    provider_code = (
+        "import pathlib, sys; pathlib.Path(sys.argv[1]).touch(); "
+        "import signal; signal.pause()"
+    )
+    original_record = estate_router._advance_advisory_ownership
+    exited = []
+    if fault == "before_record":
+        def kill_before_record(execution_id, expected_ownership, ownership):
+            if ownership["state"] == "recorded":
+                assert not marker.exists()
+                time.sleep(0.3)
+                with open(f"/proc/{ownership['pid']}/cmdline", "rb") as handle:
+                    assert handle.read().split(b"\0")[1:4] == [b"-I", b"-S", b"-c"]
+                os.kill(ownership["pid"], signal.SIGKILL)
+                raise OSError("backend killed before ownership commit")
+            return original_record(execution_id, expected_ownership, ownership)
+
+        monkeypatch.setattr(estate_router, "_advance_advisory_ownership", kill_before_record)
+    elif fault == "unproved_exit":
+        monkeypatch.setattr(lane, "ADVISORY_SETTLE_GRACE_SECONDS", 0.0)
+        monkeypatch.setattr(lane, "_advisory_group_empty", lambda ownership: bool(exited))
+
+    def dispatch(task):
+        advisory = task["_advisory_dispatch"]
+        execution_ids.append(advisory.execution_id)
+        with cdb.SessionLocal() as other:
+            row = other.get(EstateExecution, advisory.execution_id)
+            assert row.advisory_ownership_json == estate_router.ADVISORY_OWNERSHIP_PENDING
+            assert row.worker_handle_json is None
+        claim = (advisory.execution_id, advisory.start(LAB))
+        if fault == "before_record":
+            with pytest.raises(OSError, match="before ownership commit"):
+                estate_router._spawn_advisory_backend([sys.executable, "-c", provider_code, str(marker)],
+                                                      claim=claim, start_new_session=True)
+        elif fault == "popen_fails":
+            def refuse(*args, **kwargs):
+                raise OSError("spawn refused")
+
+            with monkeypatch.context() as patch:
+                patch.setattr(estate_router.subprocess, "Popen", refuse)
+                with pytest.raises(OSError, match="spawn refused"):
+                    estate_router._spawn_advisory_backend([sys.executable, "-c", provider_code, str(marker)],
+                                                          claim=claim, start_new_session=True)
+        else:
+            with estate_router._spawn_advisory_backend(
+                [sys.executable, "-c", provider_code, str(marker)], claim=claim, start_new_session=True,
+            ) as proc:
+                try:
+                    with cdb.SessionLocal() as other:
+                        ownership = json.loads(other.get(EstateExecution, advisory.execution_id).advisory_ownership_json)
+                        assert ownership["state"] == "recorded" and ownership["pid"] == proc.pid
+                    deadline = time.monotonic() + 5
+                    while not marker.exists() and proc.poll() is None and time.monotonic() < deadline:
+                        time.sleep(0.02)
+                    assert marker.exists()
+                finally:
+                    proc.kill()
+                assert proc.wait(timeout=5) == -signal.SIGKILL
+        raise OSError("dispatch lost the backend response")
+
+    monkeypatch.setattr(estate_router, "run_task", dispatch)
+    run_id = activate(db)
+    rt.advance(db, run_id)
+    assert len(execution_ids) == 1
+    execution_id = execution_ids[0]
+    row = db.get(EstateExecution, execution_id)
+    assert row.lifecycle_state == expected
+    assert row.error and row.result_json is None
+    assert row.worker_pid == os.getpid()
+    not_launched = fault in {"before_record", "popen_fails"}
+    ownership = json.loads(row.advisory_ownership_json)
+    assert ownership["state"] == ("not_launched" if not_launched else "recorded")
+    assert ownership.get("released") is (True if fault == "unproved_exit" else None)
+    if not_launched:
+        assert not marker.exists()
+    with pytest.raises(RuntimeError, match="execution id already used"):
+        estate_router.AdvisoryDispatch(execution_id).start(LAB)
+    lane.reconcile_stale_estate_executions(db, EstateExecution)
+    assert db.get(EstateExecution, execution_id).lifecycle_state == expected
+    if fault == "unproved_exit":
+        exited.append(True)
+        lane.reconcile_stale_estate_executions(db, EstateExecution)
+        db.expire_all()
+        assert db.get(EstateExecution, execution_id).lifecycle_state == "interrupted"
+
+
+@pytest.mark.parametrize("ok", [True, False])
+@pytest.mark.parametrize("owned", [True, False])
+def test_advisory_synchronous_result_shape(db, frontier, monkeypatch, ok, owned):
+    add, _ = frontier
+    add()
+    monkeypatch.setattr(estate_router, "owns_advisory_on_lab", lambda host: owned)
+    result = {"ok": ok, "executed": ok, "placement": {"attested": ok},
+              "execution": {"output": "answer"} if ok else {"error": "provider refused"}}
+
+    def dispatch(task):
+        assert ("_advisory_dispatch" in task) == owned
+        return result
+
+    monkeypatch.setattr(estate_router, "run_task", dispatch)
+    rt.advance(db, activate(db))
+    row = db.query(EstateExecution).one()
+    assert row.lifecycle_state == ("succeeded" if ok else "failed")
+    assert row.worker_handle_json is None
+    assert (row.advisory_ownership_json is not None) == owned
+    assert json.loads(row.result_json) == {**result, "usage": {"paid_calls": int(row.provider != "local"), "tool_calls": 1}}
 
 
 def test_verified_quota_fails_over_only_to_qualified_glm_read(db, frontier, monkeypatch):

@@ -1022,11 +1022,12 @@ class EstateExecution(TimestampMixin, Base):
     error             = Column(Text, nullable=True)
     finalization_json = Column(Text, nullable=True)
     # Multihost Stage 6 (docs/aoteru-multihost-execution-implementation-plan.md
-    # §6.0). `worker_handle_json` is NULL only for true legacy rows: a
+    # §6.0). A NULL `worker_handle_json` bypasses worker observation. A
     # Stage-6 row carries a non-null dispatch placeholder from creation,
     # then the worker's canonical run.json handle once confirmed.
     worker_handle_json      = Column(Text, nullable=True)
     worker_attestation_json = Column(Text, nullable=True)
+    advisory_ownership_json = Column(Text, nullable=True)
     last_observed_at        = Column(DateTime, nullable=True)
     # Set once at creation; the only input to the `lost` bound, so it
     # survives a control-plane restart.
@@ -2493,6 +2494,7 @@ def _migrate_add_routing_delegation_columns():
 _ESTATE_EXECUTION_WORKER_COLUMNS = (
     ("worker_handle_json", "TEXT"),
     ("worker_attestation_json", "TEXT"),
+    ("advisory_ownership_json", "TEXT"),
     ("last_observed_at", "DATETIME"),
     ("execution_deadline_at", "DATETIME"),
     ("worktree_resolution", "VARCHAR NOT NULL DEFAULT 'unresolved'"),

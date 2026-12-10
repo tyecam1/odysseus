@@ -27,9 +27,13 @@ rather than hardcoding "always lab".
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
 import socket
+import subprocess
+import sys
 import uuid
 from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
@@ -1535,7 +1539,7 @@ def _execute_codex_with_sandbox(objective: str, *, sandbox: str, provider: str,
         proc, result, stdout, stderr = None, {}, "", ""
         call_started_at = None
         try:
-            proc = subprocess.Popen(
+            proc = _spawn_advisory_backend(
                 [
                     codex_binary, "exec",
                     "--model", subscription_model,
@@ -1706,7 +1710,7 @@ def execute_glm(objective: str, *, timeout: float = 180.0, cwd: Optional[str] = 
             outcome["error_code"] = "launcher_missing"
             return {**base, "ok": False, "executed": False, "error_code": "launcher_missing",
                     "error": "GLM launcher is missing or not executable"}
-        proc = subprocess.Popen(
+        proc = _spawn_advisory_backend(
             [str(launcher), "--print", "--output-format", "json", "--tools", "Read,Grep,Glob",
              "--disallowedTools", "Bash,Write,Edit,NotebookEdit,WebFetch,WebSearch,Task,Skill",
              # --bare skips hooks (repository and user), project settings, plugins and CLAUDE.md discovery; MCP is excluded by
@@ -1917,7 +1921,7 @@ def execute_claude(objective: str, *, timeout: float = 120.0, role: str = "sonne
             outcome["error_code"] = "timeout"
             return {**base, "ok": False, "executed": False, "error_code": "timeout",
                     "error": "Claude Code deadline elapsed before inference"}
-        proc = subprocess.Popen(
+        proc = _spawn_advisory_backend(
             [str(launcher), "--print", "--output-format", "json", "--model", _claude_model_alias() if role == "sonnet" else role,
              "--max-turns", "1",
              "--tools", "", "--disallowedTools", "*",
@@ -2255,6 +2259,213 @@ def _resolve_paid_provider(alias: Optional[str], *, explicit_provider: Optional[
     }
 
 
+ADVISORY_OWNERSHIP_PENDING = '{"state":"pending"}'
+_advisory_backend_claim: Optional[tuple[str, str]] = None
+
+
+class _AdvisoryClaimRefused(RuntimeError):
+    pass
+
+
+def owns_advisory_on_lab(host_id: str) -> bool:
+    return sys.platform == "linux" and host_id == current_host_id() and any(
+        host.get("id") == host_id and host.get("role") == "lab"
+        for host in _load_yaml("estate").get("hosts", [])
+    )
+
+
+def _advisory_host_identity() -> dict:
+    host_id = current_host_id()
+    machine = uuid.UUID(Path("/etc/machine-id").read_text().strip())
+    boot = uuid.UUID(Path("/proc/sys/kernel/random/boot_id").read_text().strip())
+    # Reject a procfs mount belonging to an outer PID namespace. The numbers
+    # read from procfs must be the same numbers used by the kernel probes.
+    if not host_id or not machine.int or not boot.int:
+        raise ValueError("advisory host identity unavailable")
+    status = Path("/proc/self/status").read_text().splitlines()
+    if [line.split()[1:] for line in status if line.startswith("NSpid:")] != [[str(os.getpid())]]:
+        raise ValueError("advisory procfs does not match the PID namespace")
+    machine_id = hashlib.sha256(b"odysseus-advisory-ownership\0" + machine.bytes).hexdigest()
+    return {"host_id": host_id, "machine_id": machine_id, "boot_id": boot.hex,
+            "pid_namespace": os.readlink("/proc/self/ns/pid")}
+
+
+def _advisory_proc_identity(proc_fd: int) -> dict:
+    with os.fdopen(os.open("stat", os.O_RDONLY, dir_fd=proc_fd)) as stat:
+        fields = stat.read().rsplit(")", 1)[1].split()
+    return {"state": fields[0], "ppid": int(fields[1]), "pgid": int(fields[2]),
+            "sid": int(fields[3]), "start_ticks": int(fields[19]),
+            "proc_inode": os.fstat(proc_fd).st_ino}
+
+
+def _advisory_process(pid: int) -> dict:
+    fd = os.open(f"/proc/{pid}", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        return _advisory_proc_identity(fd)
+    finally:
+        os.close(fd)
+
+
+def _advisory_update(db, execution_id: str, expected: str, **fields) -> bool:
+    from core.database import EstateExecution
+
+    return bool(db.query(EstateExecution).filter_by(
+        id=execution_id, executor="lazyusage-advisory", lifecycle_state="running",
+        worker_handle_json=None, advisory_ownership_json=expected,
+    ).update(fields, synchronize_session=False))
+
+
+def _advance_advisory_ownership(execution_id: str, expected: str, ownership: dict) -> str:
+    from core.database import get_db_session
+
+    encoded = json.dumps(ownership, separators=(",", ":"))
+    with get_db_session() as db:
+        if not _advisory_update(db, execution_id, expected, advisory_ownership_json=encoded, error=None):
+            raise _AdvisoryClaimRefused("advisory execution id already used or not admitted")
+    return encoded
+
+
+class AdvisoryDispatch:
+    """One synchronous activation dispatch using a durable advisory row."""
+
+    def __init__(self, execution_id: str):
+        self.execution_id = execution_id
+        self.started = False
+        self.acknowledged = False
+
+    def start(self, host_id: str) -> str:
+        identity = _advisory_host_identity()
+        if identity["host_id"] != host_id:
+            raise ValueError("advisory route does not match its controller host")
+        controller = _advisory_process(os.getpid())
+        token = _advance_advisory_ownership(self.execution_id, ADVISORY_OWNERSHIP_PENDING, {
+            **identity, "state": "starting", "controller_pid": os.getpid(),
+            "controller_start_ticks": controller["start_ticks"],
+        })
+        self.started = True
+        return token
+
+
+# The gate fd is distinct from provider stdin. An EOF (including controller
+# death or failed persistence) exits without ever executing the provider.
+_ADVISORY_EXEC_GATE = """
+import os, sys
+gate = int(sys.argv[1])
+allowed = os.read(gate, 1) == b'1'
+os.close(gate)
+if not allowed:
+    sys.exit(125)
+os.execvpe(sys.argv[2], sys.argv[2:], os.environ)
+"""
+
+
+def _spawn_advisory_backend(argv: list, *, claim=None, **kwargs):
+    claim = claim if claim is not None else _advisory_backend_claim
+    if claim is None:
+        return subprocess.Popen(argv, **kwargs)
+
+    execution_id, starting = claim
+    ownership = json.loads(starting)
+    launching = _advance_advisory_ownership(execution_id, starting, {**ownership, "state": "launching"})
+    reader = writer = proc = None
+    recorded = False
+    try:
+        reader, writer = os.pipe()
+        proc = subprocess.Popen([sys.executable, "-I", "-S", "-c", _ADVISORY_EXEC_GATE, str(reader), *argv],
+                                pass_fds=(reader,), **kwargs)
+        os.close(reader)
+        reader = None
+        backend = _advisory_process(proc.pid)
+        if (backend["state"] in {"Z", "X"} or backend["ppid"] != os.getpid()
+                or backend["pgid"] != proc.pid or backend["sid"] != proc.pid):
+            raise RuntimeError("advisory backend launch identity could not be verified")
+        _advance_advisory_ownership(execution_id, launching, {
+            **ownership, "state": "recorded", "pid": proc.pid, "pgid": backend["pgid"],
+            "start_ticks": backend["start_ticks"], "proc_inode": backend["proc_inode"],
+        })
+        recorded = True
+        os.write(writer, b"1")
+        return proc
+    except BaseException:
+        if proc is not None:
+            # Close the gate before waiting. No signal by numeric PID is
+            # needed to clean up a child which never passed the gate.
+            os.close(writer)
+            writer = None
+            with proc:
+                proc.wait()
+        if not recorded:  # gate never opened; conditional update refuses if "recorded" landed
+            try:
+                _advance_advisory_ownership(execution_id, launching, {**ownership, "state": "not_launched"})
+            except Exception:
+                pass
+        raise
+    finally:
+        if reader is not None:
+            os.close(reader)
+        if writer is not None:
+            os.close(writer)
+
+
+def _run_owned_advisory_worker(execution_id: str, starting: str) -> int:
+    """Local worker entry using its standard request and attestation path."""
+    from src.estate_worker import main
+
+    global _advisory_backend_claim
+    _advisory_backend_claim = (execution_id, starting)
+    return main([])
+
+
+def _call_owned_advisory(host_id: str, payload: dict, dispatch: AdvisoryDispatch, *, deadline_s: float) -> dict:
+    from src.estate_worker_client import LocalTransport, WorkerTransportError, _host_config, transport_for_host
+    from src.estate_worker_client import verify_attestation
+    from src.estate_worker_protocol import build_request, validate_response
+
+    if not isinstance(transport_for_host(host_id), LocalTransport) or not owns_advisory_on_lab(host_id):
+        raise WorkerTransportError("placement_mismatch", "advisory ownership requires the local Linux lab worker")
+    host_config = _host_config(host_id)
+    request = build_request("execute", host_id, payload, deadline_s)
+    try:
+        starting = dispatch.start(host_id)
+        argv = [sys.executable, "-m", "src.estate_worker"]
+        local_inference = payload["kind"] == "local-inference"
+        if not local_inference:
+            argv = [sys.executable, "-c", "import sys; from src.estate_router import _run_owned_advisory_worker; "
+                    "sys.exit(_run_owned_advisory_worker(*sys.argv[1:]))", dispatch.execution_id, starting]
+        with _spawn_advisory_backend(
+            argv, claim=(dispatch.execution_id, starting) if local_inference else None,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            cwd=str(Path(get_app_root()).resolve()), start_new_session=True,
+        ) as proc:
+            try:
+                stdout, stderr = proc.communicate(json.dumps(request), timeout=deadline_s + 15)
+            except subprocess.TimeoutExpired:
+                # Leave recorded provider cleanup to its owner or restart
+                # reconciliation. The Popen object can safely reap its own child.
+                proc.kill()
+                proc.wait()
+                raise
+    except _AdvisoryClaimRefused as exc:
+        raise WorkerTransportError("authority_denied", str(exc)) from exc
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
+        raise WorkerTransportError("worker_unreachable", f"owned lab worker did not complete: {type(exc).__name__}") from exc
+    if proc.returncode != 0:
+        raise WorkerTransportError("worker_protocol_error", stderr.strip() or f"local worker exited {proc.returncode}")
+    try:
+        response = json.loads(stdout)
+    except json.JSONDecodeError as exc:
+        raise WorkerTransportError("worker_protocol_error", "local worker returned invalid JSON") from exc
+    valid, error = validate_response(response, request)
+    if not valid:
+        raise WorkerTransportError(error["code"], error["message"])
+    verify_attestation(response, request, host_config)
+    dispatch.acknowledged = True
+    if not response.get("ok"):
+        error = response.get("error") or {}
+        raise WorkerTransportError(error.get("code", "execution_failed"), error.get("message"))
+    return response
+
+
 def _dispatch_read_only(host_id: str, executor: str, task: dict, *, concrete_model: Optional[str] = None,
                         timeout: Optional[float] = None) -> dict:
     """Dispatch one read-only execution (`local` inference or advisory
@@ -2326,7 +2537,12 @@ def _dispatch_read_only(host_id: str, executor: str, task: dict, *, concrete_mod
         }
 
     try:
-        response = call_worker(host_id, "execute", payload, deadline_s=payload["timeout_s"] + 15)
+        dispatch = task.get("_advisory_dispatch")
+        deadline_s = payload["timeout_s"] + 15
+        if dispatch is None:
+            response = call_worker(host_id, "execute", payload, deadline_s=deadline_s)
+        else:
+            response = _call_owned_advisory(host_id, payload, dispatch, deadline_s=deadline_s)
     except WorkerTransportError as exc:
         placement["observed_host"] = exc.observed_host_id
         return {"ok": False, "error": str(exc), "error_code": exc.code, "placement": placement}

@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import signal
 import threading
 import time
 import uuid
@@ -614,8 +616,165 @@ def reconcile_stale_estate_executions(db, EstateExecution) -> int:
     return reconciled
 
 
+def _advisory_record(encoded: Optional[str]) -> dict:
+    try:
+        record = json.loads(encoded)
+    except (TypeError, ValueError):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+ADVISORY_SETTLE_GRACE_SECONDS = 5.0
+
+
+def _recorded_advisory(record: dict) -> Optional[dict]:
+    if record.get("state") != "recorded":
+        return None
+    numbers = ("pid", "pgid", "start_ticks", "proc_inode", "controller_pid", "controller_start_ticks")
+    labels = ("host_id", "machine_id", "boot_id", "pid_namespace")
+    if (not all(type(record.get(key)) is int and record[key] > 0 for key in numbers)
+            or not all(isinstance(record.get(key), str) and record[key] for key in labels)
+            or record["pid"] != record["pgid"] or not 1 < record["pid"] < 2**31
+            or record["controller_pid"] >= 2**31 or record["pid"] == record["controller_pid"]):
+        return None
+    return record
+
+
+def _advisory_group_empty(record: dict) -> bool:
+    try:
+        # Signal zero is an existence probe. Only ESRCH proves absence,
+        # including when the original group leader is already gone.
+        os.killpg(record["pgid"], 0)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        pass
+    return False
+
+
+def _advisory_controller_gone(record: dict) -> bool:
+    pid = record["controller_pid"]
+    try:
+        controller = _router._advisory_process(pid)
+    except (FileNotFoundError, ProcessLookupError):
+        # procfs may hide a live process, so confirm absence in the kernel.
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        except OSError:
+            pass
+        return False
+    except (OSError, ValueError, IndexError):
+        return False
+    return controller["state"] in {"Z", "X"} or controller["start_ticks"] != record["controller_start_ticks"]
+
+
+def _signal_verified_advisory_group(record: dict) -> bool:
+    try:
+        fd = os.open(f"/proc/{record['pid']}", os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            backend = _router._advisory_proc_identity(fd)
+            if (backend["start_ticks"] != record["start_ticks"] or backend["proc_inode"] != record["proc_inode"]
+                    or backend["pgid"] != record["pgid"] or backend["sid"] != record["pid"]):
+                return False
+            # Linux 6.9+ supports a signal to the group through this bound
+            # proc directory fd. Flag zero would only target the leader.
+            signal.pidfd_send_signal(fd, signal.SIGKILL, None, 1 << 2)
+            return True
+        finally:
+            os.close(fd)
+    except (AttributeError, OSError, ValueError, IndexError):
+        return False
+
+
+def _advisory_recovery(row) -> tuple[bool, str]:
+    ownership = _advisory_record(row.advisory_ownership_json)
+    if ownership.get("state") == "not_launched":
+        return True, "advisory backend was not launched"
+    record = _recorded_advisory(ownership)
+    if record is None:
+        return False, "advisory ownership is pending or unverified"
+    try:
+        here = _router._advisory_host_identity()
+    except (OSError, ValueError, _router.RoutingConfigError):
+        return False, "advisory host identity is unavailable"
+    if (here["host_id"] != row.host_id or here["host_id"] != record["host_id"]
+            or here["machine_id"] != record["machine_id"]):
+        return False, "advisory ownership belongs to a different or unverified machine"
+    if here["boot_id"] != record["boot_id"]:
+        return True, "advisory execution interrupted by a reboot on its owning machine"
+    if here["pid_namespace"] != record["pid_namespace"]:
+        return False, "advisory PID namespace could not be verified"
+    if record.get("released") is not True and not _advisory_controller_gone(record):
+        return False, row.error or "former advisory controller may still own the call"
+    if _advisory_group_empty(record):
+        return True, "advisory process group exited before terminal persistence"
+    if not _signal_verified_advisory_group(record):
+        if _advisory_group_empty(record):
+            return True, "advisory process group exited before terminal persistence"
+        return False, "advisory process group has no verified signal binding or exit proof"
+    deadline = time.monotonic() + 1.0
+    while not _advisory_group_empty(record):
+        if time.monotonic() >= deadline:
+            return False, "advisory process group exit has not been proven after signalling"
+        time.sleep(0.05)
+    return True, "orphaned advisory process group stopped after controller exit"
+
+
+def _write_advisory_outcome(db, row, *, settled: bool, reason: Optional[str],
+                            result_json: Optional[str] = None, succeeded: bool = False) -> bool:
+    fields = {"error": reason}
+    if settled:
+        fields.update(finished_at=_now(), result_json=result_json,
+                      lifecycle_state=("interrupted" if result_json is None else "succeeded" if succeeded else "failed"))
+    elif row.error == reason:
+        return False
+    updated = _router._advisory_update(db, row.id, row.advisory_ownership_json, **fields)
+    return settled and updated
+
+
+def settle_advisory_dispatch(db, execution_id: str, dispatch, *, result_json: Optional[str], succeeded: bool) -> None:
+    """Finish a synchronous owned advisory only on positive quiescence."""
+    from core.database import EstateExecution
+
+    row = db.query(EstateExecution).filter_by(id=execution_id).populate_existing().one()
+    if row.lifecycle_state != "running":
+        return
+    ownership = _advisory_record(row.advisory_ownership_json)
+    record = _recorded_advisory(ownership)
+    if record is not None and dispatch.started:
+        if not dispatch.acknowledged:
+            result_json = None
+        deadline = time.monotonic() + ADVISORY_SETTLE_GRACE_SECONDS
+        settled = _advisory_group_empty(record)
+        while not settled and time.monotonic() < deadline:
+            time.sleep(0.05)
+            settled = _advisory_group_empty(record)
+        if not settled:  # released: recovery settles on group exit and keeps the result
+            released = {**record, "released": True, "succeeded": bool(succeeded and result_json is not None)}
+            _router._advisory_update(db, row.id, row.advisory_ownership_json, result_json=result_json,
+                                     advisory_ownership_json=json.dumps(released, separators=(",", ":")),
+                                     error="advisory process group exit could not be proven")
+            db.commit()
+            return
+        reason = "advisory backend exited without a terminal result" if result_json is None else None
+    elif (row.advisory_ownership_json == _router.ADVISORY_OWNERSHIP_PENDING and not dispatch.started
+          or dispatch.acknowledged and ownership.get("state") == "starting"):
+        # Only this dispatch can prove that it refused before attempting a
+        # backend launch. A restart never settles a pending/starting row.
+        settled = result_json is not None
+        reason = None if settled else "advisory ownership is pending or unverified"
+    elif ownership.get("state") == "not_launched":
+        settled = True
+        reason = None if result_json is not None else "advisory backend was not launched"
+    else:
+        settled, reason = False, "advisory ownership is pending or unverified"
+    _write_advisory_outcome(db, row, settled=settled, reason=reason, result_json=result_json, succeeded=succeeded)
+    db.commit()
+
+
 def _reconcile_legacy(db, EstateExecution) -> int:
-    import os
     cutoff_accept = _now() - timedelta(seconds=_router._STALE_EXECUTION_ACCEPT_GRACE_SECONDS)
     cutoff_pid = _now() - timedelta(seconds=_router._STALE_EXECUTION_PID_GRACE_SECONDS)
     this_host = _router.current_host_id()
@@ -625,6 +784,13 @@ def _reconcile_legacy(db, EstateExecution) -> int:
     ).all()
     reconciled = 0
     for row in rows:
+        if row.advisory_ownership_json is not None:
+            settled, reason = _advisory_recovery(row)
+            kept = _advisory_record(row.advisory_ownership_json)
+            result = row.result_json if kept.get("released") is True else None
+            reconciled += _write_advisory_outcome(db, row, settled=settled, reason=None if settled and result else reason,
+                                                  result_json=result, succeeded=kept.get("succeeded") is True)
+            continue
         if row.host_id != this_host:
             row.lifecycle_state = "lost"
             row.error = row.error or "legacy row on a non-local host: outcome cannot be observed here"

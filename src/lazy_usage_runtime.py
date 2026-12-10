@@ -2917,27 +2917,39 @@ def advance(db, run_id):
         run = _load(db, run.id)
         if run.state != "running":
             return _save(db, run, in_flight_execution_id=None, phase="idle")
+        dispatch = estate_router.AdvisoryDispatch(execution_id) if estate_router.owns_advisory_on_lab(host) else None
         db.add(EstateExecution(id=execution_id, objective=record["ref"], executor="lazyusage-advisory",
                                provider=provider or "local", repo_id=task["repo"], host_id=host,
-                               lifecycle_state="running", worker_pid=os.getpid(), worktree_resolution="legacy_closed"))
+                               lifecycle_state="running", worker_pid=os.getpid(), worktree_resolution="legacy_closed",
+                               advisory_ownership_json=estate_router.ADVISORY_OWNERSHIP_PENDING if dispatch else None))
         db.commit()
         task["_activation_deadline"] = (run.started_at.replace(tzinfo=timezone.utc) +
                                         timedelta(seconds=run.budgets["max_seconds"])).isoformat()
-        result = estate_router.run_task(task)
-        if task.get("zotero_snapshot"):
-            result = {**result, "zotero_snapshot": task["zotero_snapshot"]}
-        if _reported_usage(result) is None:
-            # run_task is ONE synchronous advisory dispatch: it cannot restart or spawn a
-            # second dispatch, so the dispatch total is what this loop charged before
-            # launch. paid_calls counts DISPATCHES (as for a write), not the model turns
-            # inside one CLI invocation. A durable worker boundary, which can restart or
-            # spawn children, keeps the stricter rule: absence there is unknown, not zero.
-            result = {**result, "usage": {"paid_calls": int(provider is not None), "tool_calls": 1}}
-        row = db.get(EstateExecution, execution_id)
-        row.lifecycle_state = "succeeded" if result.get("ok") and result.get("executed") else "failed"
-        row.result_json = json.dumps(result)
-        row.finished_at = utcnow_naive()
-        db.commit()
+        if dispatch is not None:
+            task["_advisory_dispatch"] = dispatch
+        result_json, succeeded = None, False
+        try:
+            result = estate_router.run_task(task)
+            if task.get("zotero_snapshot"):
+                result = {**result, "zotero_snapshot": task["zotero_snapshot"]}
+            if _reported_usage(result) is None:
+                # As before, one synchronous dispatch was charged up front.
+                # Without a terminal response the owned row preserves unknown usage.
+                result = {**result, "usage": {"paid_calls": int(provider is not None), "tool_calls": 1}}
+            succeeded = bool(result.get("ok") and result.get("executed"))
+            exit_code = (result.get("execution") or {}).get("exit_code")
+            if dispatch is None or type(exit_code) is not int or exit_code >= 0:
+                result_json = json.dumps(result)
+        finally:
+            if dispatch is not None:
+                estate_write_lane.settle_advisory_dispatch(db, execution_id, dispatch,
+                                                         result_json=result_json, succeeded=succeeded)
+        if dispatch is None:
+            row = db.get(EstateExecution, execution_id)
+            row.lifecycle_state = "succeeded" if succeeded else "failed"
+            row.result_json = result_json
+            row.finished_at = utcnow_naive()
+            db.commit()
         return _observe(db, run)
     except Exception as exc:
         db.rollback()
