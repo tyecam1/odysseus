@@ -283,3 +283,22 @@ on both exact-input canaries and authenticated currency evidence. The owning
 Odysseus controller retains acceptance reconciliation
 (`nondelegation_reason: final_acceptance`) and the Sol verification and Opus
 decision on any new qualification evidence.
+
+## Controller canary recheck (2026-12-10)
+
+The lab writer's sandbox has no transport (executions 2fe351ec and 098b13e5), so the controller ran the canaries outside the card dispatch, as the Opus decision on #402 directed (`nondelegation_reason: final_acceptance`).
+
+- **Preflight** (`am preflight`, decision `285d288a`): `controller_retained`, accepted for `final_acceptance`. The lab host's `qualified_executors` are `deterministic`, `local`, `codex`, `codex-write`, `glm` and `claude`; `glm-flash` is not among them.
+- **Authenticated catalogue:** no interface exists in either launcher, as recorded above. The currency gate stays open.
+- **Launcher sentinels** (exact input, `--print --output-format json`, 120 s timeout, on the lab; only the launchers were invoked, and no launcher source, environment or key file was read):
+
+| Launcher | Model override | Exit | Exact match | Model reported in the response (`modelUsage`) |
+|---|---|---|---|---|
+| `claude-glm` | none (default) | 0 | yes | `glm-5.3` |
+| `claude-glm` | `GLM_MODEL=glm-5.4` | 0 | yes | `glm-5.3` |
+| `claude-glm-flash` | none (default) | 0 | yes | `glm-5.3-flash` |
+| `claude-glm-flash` | `GLM_MODEL=glm-5.3-flash` | 0 | yes | `glm-5.3-flash` |
+
+- The `glm-5.4` override was not honoured: the response still reported `glm-5.3`. `glm-5.4` is therefore not attested through this launcher. Moving the launcher default is a lab-host step for the controller, not this card, and the currency gate stays open.
+- **Estate canary, standard GLM** (`am ask --capability code-strong --allow-paid --paid-provider glm`, exact-input sentinel): `ok: true`, `executor: glm`, lab host, `exit_code: 0`, exact match, `concrete_model: glm-5.3`, `model_unverified: false`.
+- **Estate canary, Flash:** not run. A positive `/api/estate/run` Flash canary needs `glm-flash` in the lab's `qualified_executors` first. After the config PR merges and deploys, the controller runs `--paid-provider glm-flash` and reverts if it fails.

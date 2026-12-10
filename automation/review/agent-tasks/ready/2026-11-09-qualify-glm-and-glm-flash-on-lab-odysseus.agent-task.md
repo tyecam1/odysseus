@@ -78,6 +78,10 @@ verification_evidence:
     commit_sha: "1349b85daa886c25f0b3235b3561a3518405d653"
     ref: "docs-only commit: git diff --check clean; 2 relative links resolve at this commit (lab, 2026-12-07)"
     verified_by: "controller (claude-opus-5-5), deterministic check on the lab"
+  - result: "pass"
+    commit_sha: "f1ea8b22b147193be1e38f5e6c4cbe8c6621b4e7"
+    ref: "docs-only delivery (one file, the card's result document) at exactly this lab commit, pushed by the lab and merged via PR #402 (head f204b9b2 after one controller wording fix): `git diff --check` pass; card hygiene, portfolio and development tests 306 passed on the merged change"
+    verified_by: "controller (claude-opus-5-5), 2026-12-10: deterministic checks on the lab"
 review_evidence:
   - verdict: "approve"
     reviewer_provider: "claude-opus-5-5"
@@ -94,17 +98,29 @@ review_evidence:
     execution_id: "2fe351ec-a841-4da8-be55-1fb762d2544f"
     verdict: "NOT_YET"
     summary: "Opus acceptance decision of 2026-12-09 on this delivery: NOT YET. Opus assessed the merged state of PR #363 (merge a764c3a4, head 843f847f, after controller fixes); this row carries the legacy ledger delivery commit 1349b85d, which is tree-identical to the pre-fix head 097051f0, because the decision binds to the delivery's own debt commit. Standard GLM is addressable and attested (glm-5.3); unmet are the Flash sentinel with checked exit code and verified model identity, and the currency gate for both models."
+  - ref: "sol-pr402-f1ea8b22-20261210"
+    reviewer_provider: "gpt-6.2-sol"
+    commit_sha: "f1ea8b22b147193be1e38f5e6c4cbe8c6621b4e7"
+    execution_id: "098b13e5-852f-4f37-a27b-9f597e8e606e"
+    verdict: "CHANGES_REQUIRED"
+    summary: "Sol on PR #402 head f1ea8b22 (this commit), 2026-12-10: one wording P1 (a preflight decision stated as an observed outcome), fixed at f204b9b2, where Sol returned APPROVE."
+  - ref: "opus-decision-glm-20261210"
+    reviewer_provider: "claude-opus-5-5"
+    commit_sha: "f1ea8b22b147193be1e38f5e6c4cbe8c6621b4e7"
+    execution_id: "098b13e5-852f-4f37-a27b-9f597e8e606e"
+    verdict: "NOT_YET"
+    summary: "Opus decision 2026-12-10 on PR #402: MERGE; acceptance NOT YET. Canaries are controller work outside the card dispatch (the writer sandbox has no transport); the next writer step is the config PR only, recorded after the controller's canary evidence exists (it does: see the result document's 2026-12-10 recheck)."
 acceptance_decision:
   outcome: "not_yet"
-  execution_id: "2fe351ec-a841-4da8-be55-1fb762d2544f"
-  commit_sha: "1349b85daa886c25f0b3235b3561a3518405d653"
-  review_ref: "sol-pr363-097051f0-20261207"
-  judge_ref: "opus-acceptance-glm-20261209"
-  next_step: "Run one lab dispatch with working transport: read the launcher-owned authenticated model catalogue; run exact-input sentinel and /api/estate/run canaries for the newest standard GLM and for GLM Flash, recording exit status and verified model identity in the evidence record; if both pass, open a governed config PR qualifying them for read-only roles only. Do not enable write mode or failover here, and do not claim Flash qualified without its own passing canary. The write-mode and quota-only failover pilot is decided by the chain, not in this step."
+  execution_id: "098b13e5-852f-4f37-a27b-9f597e8e606e"
+  commit_sha: "f1ea8b22b147193be1e38f5e6c4cbe8c6621b4e7"
+  review_ref: "sol-pr402-f1ea8b22-20261210"
+  judge_ref: "opus-decision-glm-20261210"
+  next_step: "Using only the controller canary evidence already in the result document, add `glm-flash` to the lab host's `qualified_executors` for read-only mechanical roles. Align the `glm-flash` comment in config/models.yaml and the lab registry line in the routing contract. Record the evidence citations and rollback in the result document: revert the entry, restart the service, confirm `provider_unqualified`. Make no network calls. Enable no write mode or failover. Claim neither currency attestation nor acceptance: the post-deploy Flash HTTP canary and the currency gate stay with the controller and the chain. If that evidence is missing or Flash's sentinel failed, change nothing."
   next_step_paths:
-    - "config/models.yaml"
     - "config/estate.yaml"
-    - "config/routing.yaml"
+    - "config/models.yaml"
+    - "docs/aoteru-model-host-routing-contract.md"
     - "docs/runtime-work-packages/2026-11-09-lab-glm-glm-flash-execution.md"
 ---
 
@@ -171,3 +187,8 @@ acceptance_decision:
 
 - The 2026-12-09 Opus NOT YET is recorded as `acceptance_decision` (legacy ledger binding via the owner-acceptance debt's commit, finding S). Sol reviewed PR #363's first head 097051f0, tree-identical to the delivery commit, and cited the same delivery. The next dispatch implements only the recorded step, inside `next_step_paths`.
 - This card has `requires_web: true`; a lab without web access may skip it as requires_web_unavailable.
+
+## Progress check (2026-12-10, after #402)
+
+- The writer recorded the transport blocker (#402). The controller then ran the canaries outside the dispatch (result document, 2026-12-10 recheck): standard GLM and Flash both pass exact-input launcher sentinels (`glm-5.3`, `glm-5.3-flash`), and the standard GLM estate canary passes with `glm-5.3` attested. `glm-5.4` is not attested and the currency gate stays open.
+- The decision above supersedes the #400 decision (spent by execution 098b13e5): the next writer step is the config PR only.
