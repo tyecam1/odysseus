@@ -44,6 +44,15 @@ denied_paths:
   - "**/*token*"
   - "**/*password*"
 result_path: docs/runtime-work-packages/2026-12-01-pipeline-c3-visibility-backfill.md
+verification_evidence:
+  - result: "pass"
+    commit_sha: "2e20fdb973937038543149e258ebb1e99ad3d67a"
+    ref: "lab merge commit 22ee4cb6 (I1 integration onto dev after #380; tree 660c4cd8 equals PR #381 head 2e20fdb9): 11207 passed, 47 skipped, 5 xfailed; I1 targeted 208 passed; merged b44acea51ad4dcdb5b64bb06662b187bdd5ac384"
+    verified_by: "controller (claude-opus-5-5), 2026-12-10: full pytest suite on the lab in a throwaway worktree at a commit with exactly this tree"
+review_evidence:
+  - verdict: "approve"
+    reviewer_provider: "claude-opus-5-5"
+    ref: "Opus decision 1210 on PR #381: INDEPENDENT REVIEW APPROVE (GET-only, owner-scoped queue route, dry-run); Sol gpt-6.2-sol on the I1 resolution at 2e20fdb9: one P1 on the PR description (corrected), P2 deferred (the shared stub no longer asserts the convert_fix callback)."
 ---
 
 > **Blocked (2026-12-02).** Waits for C1: it feeds the C1 evaluator. Move to ready only after the C1 change is merged to dev.
@@ -63,3 +72,10 @@ result_path: docs/runtime-work-packages/2026-12-01-pipeline-c3-visibility-backfi
 **Done-when:** queue listing includes PhD work from unmerged PRs with zero duplicates; sweep runs on schedule and is itself ledger-freshness-tracked.
 
 **Stops:** backfill never marks anything merged; extraction never merges; no branch deletions.
+
+## Progress check (2026-12-10)
+
+- Merged as #381 and deployed on the lab (`deploy/dev-20261210`, rollback `deploy/dev-20261209b`).
+- Next evidence item: one live dry-run batch with real PR events. Acceptance against the card's full done-when stays with the Opus acceptance decision (AGENTS.md Decision authority). Run a6924eb4 on 2026-12-10 appended dry-run batches for its activation and its first periodic sweep, but every repository parked `github_read_unavailable`: the lab's `gh` credential is invalid (finding O). Next step: once the owner re-authenticates `gh` on the lab, read one activation's batch and record it here.
+- Nothing goes live before the C4 enablement conditions N1-N7.
+- At next touch: reject manual `periodic-` ids; set `card_scan_at` on budget exhaustion; assert the `convert_fix` callback in the shared test stub.
