@@ -72,6 +72,10 @@ verification_evidence:
     commit_sha: "1035f01bb21e49591133ffb1faffe673f7a1c2d3"
     ref: "lab suite at exactly this lab delivery commit (execution 61474485): 11258 passed, 47 skipped, 5 xfailed, exit 0; cherry-picked unchanged onto dev as 3d840319 (11258; published as #399 head 43be1430), Opus FIX at lab b5e35d69 (published tree-identically as #399 head 0037024b, which Sol approved as the fix delta) (11259), merged as #399 (42170fc6)"
     verified_by: "controller (claude-opus-5-5), 2026-12-10: full pytest suite on the lab in a throwaway worktree at exactly this commit"
+  - result: "pass"
+    commit_sha: "dbaf6fcf70fbd57f63121f77c6218c8602cf8917"
+    ref: "lab suite at exactly this lab delivery commit (execution bbd52537, pushed by the lab as PR #407): 11303 passed, 47 skipped, 5 xfailed, exit 0; merged as 44125426"
+    verified_by: "controller (claude-opus-5-5), 2026-12-10: full pytest suite on the lab in a throwaway worktree at exactly this commit"
 review_evidence:
   - verdict: approve
     reviewer_provider: claude-opus-5-5
@@ -112,6 +116,14 @@ review_evidence:
     execution_id: "61474485-0ea9-488e-84a8-68179ddfe60c"
     verdict: "NOT_YET"
     summary: "Opus decision 2026-12-10 on PR #399: FIX (last round), then merged with no further Opus round; the WIP step is accepted, card acceptance NOT YET; the next step is plan steps 4-5 and the two-slot canary after the liveness fault tests (merged in #404)."
+  - verdict: "changes_required"
+    reviewer_provider: "glm-5.3"
+    commit_sha: "dbaf6fcf70fbd57f63121f77c6218c8602cf8917"
+    ref: "GLM-5.3 read-only review on PR #407 head dbaf6fcf, 2026-12-10, substituting for the Sol step (Codex weekly pool 100% until 2026-12-14 12:37); same-family, not a Sol verdict: P1 non-atomic child settlement, P2 the advisory fence."
+  - verdict: "approve"
+    reviewer_provider: "claude-opus-5-5"
+    commit_sha: "dbaf6fcf70fbd57f63121f77c6218c8602cf8917"
+    ref: "Opus decision 2026-12-10 on PR #407: MERGE. GLM's P1 is not reproduced (every charge path runs under the run-row lock, admission is atomic under one lock); P2 is a false positive. No Sol re-run owed (owner fallback rule; no contract names Sol). Residuals: a possible lost tool_calls increment in finalize and recover; one test assertion."
 acceptance_decision:
   outcome: "not_yet"
   execution_id: "61474485-0ea9-488e-84a8-68179ddfe60c"
@@ -239,3 +251,8 @@ Treat a work item as occupying a WIP slot from the **first admitted substantive 
 ## Progress check (2026-12-10, after #399 and #404)
 
 - Steps 2, 3 and 6 merged as #395 and #399; the WIP cap stays off by default. The liveness card's plan step 4 fault tests (launch crash, replay refusal, controller restart, legacy rows, not_launched and released settlement) merged in #404 and passed in the full lab suite at 882e5f9d (11285 passed, exit 0). The Opus decision on #404 states that plan steps 4-5 of this card may proceed after that merge and its deploy; the liveness card's remaining items are hardening residuals, recorded in its own next step. The `acceptance_decision` above supersedes the spent #398 decision.
+
+## Progress check (2026-12-10, after #407)
+
+- Plan steps 4-5 merged as #407 and deployed (`deploy/dev-20261210n`): opt-in two-slot dispatch with durable child reservations; concurrency defaults to one; two-slot advisories require an ownership-capable host.
+- Next: the governed two-slot canary (enable `max_concurrent_executions: 2` for one observed activation). It is a controller step with its own Opus decision. Card acceptance stays NOT YET until the canary evidence exists.

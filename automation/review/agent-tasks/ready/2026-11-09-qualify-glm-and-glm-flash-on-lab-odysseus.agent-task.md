@@ -82,6 +82,10 @@ verification_evidence:
     commit_sha: "f1ea8b22b147193be1e38f5e6c4cbe8c6621b4e7"
     ref: "docs-only delivery (one file, the card's result document) at exactly this lab commit, pushed by the lab and merged via PR #402 (head f204b9b2 after one controller wording fix): `git diff --check` pass; card hygiene, portfolio and development tests 306 passed on the merged change"
     verified_by: "controller (claude-opus-5-5), 2026-12-10: deterministic checks on the lab"
+  - result: "pass"
+    commit_sha: "9bab0319cfdc8de5c73e9dfc8243134546e4e2cf"
+    ref: "lab suite at exactly this lab delivery commit (execution 4723554f, pushed by the lab as PR #405): 11259 passed, 47 skipped, 5 xfailed, exit 0; merged as 97910762 after a two-line doc fix (536bdeac)"
+    verified_by: "controller (claude-opus-5-5), 2026-12-10: full pytest suite on the lab in a throwaway worktree at exactly this commit"
 review_evidence:
   - verdict: "approve"
     reviewer_provider: "claude-opus-5-5"
@@ -110,6 +114,14 @@ review_evidence:
     execution_id: "098b13e5-852f-4f37-a27b-9f597e8e606e"
     verdict: "NOT_YET"
     summary: "Opus decision 2026-12-10 on PR #402: MERGE; acceptance NOT YET. Canaries are controller work outside the card dispatch (the writer sandbox has no transport); the next writer step is the config PR only, recorded after the controller's canary evidence exists (it does: see the result document's 2026-12-10 recheck)."
+  - verdict: "changes_required"
+    reviewer_provider: "gpt-6.2-sol"
+    commit_sha: "9bab0319cfdc8de5c73e9dfc8243134546e4e2cf"
+    ref: "Sol on PR #405 head 9bab0319, 2026-12-10: P1 hostname in a public doc (fixed at 536bdeac); P1 no visible read-only guard (ruled by Opus); P2s fixed or narrowed."
+  - verdict: "approve"
+    reviewer_provider: "claude-opus-5-5"
+    commit_sha: "9bab0319cfdc8de5c73e9dfc8243134546e4e2cf"
+    ref: "Opus decision 2026-12-10 on PR #405: MERGE. Read-only is enforced in code (run_task refuses implementation on glm and glm-flash; execute_glm limits tools to Read, Grep and Glob; a glm-flash-readonly worker kind; preflight refuses GLM write intent). Side effect accepted: the coordinator routine lane moves to glm-flash."
 acceptance_decision:
   outcome: "not_yet"
   execution_id: "098b13e5-852f-4f37-a27b-9f597e8e606e"
@@ -192,3 +204,9 @@ acceptance_decision:
 
 - The writer recorded the transport blocker (#402). The controller then ran the canaries outside the dispatch (result document, 2026-12-10 recheck): standard GLM and Flash both pass exact-input launcher sentinels (`glm-5.3`, `glm-5.3-flash`), and the standard GLM estate canary passes with `glm-5.3` attested. `glm-5.4` is not attested and the currency gate stays open.
 - The decision above supersedes the #400 decision (spent by execution 098b13e5): the next writer step is the config PR only.
+
+## Progress check (2026-12-10, after #405)
+
+- `glm-flash` is qualified on the lab for read-only mechanical roles (#405, deployed in `deploy/dev-20261210l`).
+- Post-deploy estate canary (`am ask --paid-provider glm-flash`, exact-input sentinel): executor `glm-flash`, `concrete_model: glm-5.3-flash`, `model_unverified: false`, exact match. No revert needed.
+- Still owed before acceptance: the first routine coordinator turn must record `coordinator_lane: glm-flash` with an attested `-flash` model, or fail closed (revert #405 if not); the currency gate stays open, because `glm-5.4` is not attested (the launcher ignores the model override), and moving the launcher default is a lab-host step for the controller.
