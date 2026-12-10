@@ -474,6 +474,20 @@ def test_unverified_write_keeps_its_debt_and_is_not_reimplemented_next_activatio
     assert any(d["gate"] == "verification" for d in view["owed_reviews"])
 
 
+
+def test_an_edited_card_with_an_unverified_write_is_still_not_reimplemented(db, queue, monkeypatch):
+    ref, worker = write_card(queue, monkeypatch)
+    first = activate(db)
+    execution_id, view = finish_write(db, worker, first)
+    assert any(d["gate"] == "verification" and d["evidence_gap"] for d in view["owed_reviews"])
+    rt.stop_run(db, first, "operator")
+    queue.add("odysseus", "w", **{**WRITE, "progress_note": "evidence recorded on the card"})   # the revision moves on
+    monkeypatch.setattr(estate_router, "execute_write_via_worker", no_dispatch)
+    second = activate(db)
+    view = rt.advance(db, second)
+    assert view["checkpoint"]["skipped"][ref] == "awaiting_verification"
+    assert view["counters"]["paid_calls"] == 0
+
 def test_a_deterministically_checked_write_can_await_owner_acceptance(db, queue, monkeypatch):
     ref, worker = write_card(queue, monkeypatch)
     _, view = finish_write(db, worker, activate(db), result=PASS)
