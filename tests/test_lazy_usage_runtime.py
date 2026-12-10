@@ -951,6 +951,229 @@ def test_api_rejects_unauthenticated_request_and_boolean_budgets(db, monkeypatch
         "budget_overrides": {"max_paid_calls": True}}).status_code == 422
 
 
+def _edit_wip_card(path, **changes):
+    import yaml
+
+    meta, body = rt.portfolio.split_card(path.read_text())
+    path.write_text("---\n" + yaml.safe_dump({**meta, **changes}) + "---\n" + body)
+
+
+def _wip_card_path(task):
+    repo, bucket, filename = rt.portfolio.parse_ref(task["ref"])
+    return rt.refresh_frontier([repo])["roots"][repo] / rt.portfolio.LAYOUT[repo][0] / bucket / filename
+
+
+def _finish_wip_card(task, records, **changes):
+    path = _wip_card_path(task)
+    done = path.parent.parent / "done" / path.name
+    done.parent.mkdir(exist_ok=True)
+    path.rename(done)
+    records.remove(task)
+    _edit_wip_card(done, status="done", **changes)
+    return done
+
+
+@pytest.mark.parametrize("cap", [None, 2])
+def test_wip_owner_cap_and_status_across_activations(db, frontier, monkeypatch, cap):
+    add, _ = frontier
+    for name in ("a", "b", "c"):
+        add(name, write=bool(cap and name == "c"))
+    monkeypatch.setattr(estate_router, "run_task", lambda task: read_result())
+    monkeypatch.setattr(rt, "_usage_block", lambda *args: None)
+    monkeypatch.setattr(park_lease_ops, "park_with_worktree", fail_dispatch)
+    assert client(["estate:execute"], None).post(
+        "/api/lazy-usage/start", json={"max_active_work_items_per_operator": 2}).status_code == 403
+    writer = client(["estate:execute"])
+    reader = client(["estate:read"])
+    response = writer.post("/api/lazy-usage/start", json={"max_active_work_items_per_operator": cap})
+    assert response.status_code == 200
+    run_id = response.json()["id"]
+    for _ in range(3):
+        rt.advance(db, run_id)
+    status = reader.get("/api/lazy-usage/status").json()
+    assert status["usage"]["dispatches"] == (cap or 3)
+    assert status["wip"]["active_items"] == (cap or 3)
+    assert status["wip"]["cap"] == cap
+    assert status["wip"]["denial_reasons"] == (
+        {"odysseus:ready/c.md": "max_active_work_items_per_operator"} if cap else {})
+    if cap:
+        assert {item["stage"] for item in status["wip"]["items"]} == {"owner_acceptance"}
+        rt.stop_run(db, run_id, "operator")
+        with cdb.SessionLocal() as restarted:
+            new_id = activate(restarted)
+            assert rt.advance(restarted, new_id)["usage"]["dispatches"] == 0
+            rt.stop_run(restarted, new_id, "operator")
+        other = client(["estate:execute"], "another")
+        other_id = other.post("/api/lazy-usage/start", json={}).json()["id"]
+        rt.advance(db, other_id)
+        assert other.get("/api/lazy-usage/status").json()["wip"]["active_items"] == 1
+        assert other.get("/api/lazy-usage/status").json()["wip"]["cap"] is None
+        assert reader.get("/api/lazy-usage/status").json()["wip"]["active_items"] == 2
+
+
+def test_wip_reservation_serializes_clients_and_preserves_card_identity(db, frontier):
+    run_id = rt.activate_run(db, "operator", max_active_work_items_per_operator=1)["id"]
+    barrier = threading.Barrier(2)
+    outcomes = []
+    snapshot = rt.refresh_frontier(["odysseus"])
+
+    def reserve(task_id):
+        with cdb.get_db_session() as session:
+            run = session.get(LazyUsageRun, run_id)
+            barrier.wait(timeout=5)
+            outcomes.append(rt._reserve_wip(session, run, {"ref": f"odysseus:ready/{task_id}.md"},
+                                           {"task_id": task_id}, "first-revision", snapshot))
+
+    threads = [threading.Thread(target=reserve, args=(task_id,)) for task_id in ("a", "b")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+        assert not thread.is_alive()
+    admitted, = [key for key, denial in outcomes if not denial]
+    assert [denial for _, denial in outcomes if denial] == ["max_active_work_items_per_operator"]
+    task_id = admitted[1]
+    run = db.get(LazyUsageRun, run_id)
+    moved = {"ref": "odysseus:blocked/moved.md"}
+    assert rt._reserve_wip(db, run, moved, {"task_id": task_id.upper()},
+                           "another-revision", snapshot) == (admitted, None)
+    db.commit()
+    assert rt._reserve_wip(db, run, {"ref": "misumi:review/moved.md"}, {"task_id": task_id},
+                           "another-repo", snapshot) == (None, "max_active_work_items_per_operator")
+    db.commit()
+    assert db.query(cdb.LazyUsageWorkItem).one().task_ref == moved["ref"]
+
+
+def test_wip_opt_in_grandfathers_open_legacy_attempts(db, frontier):
+    add, _ = frontier
+    old_id = activate(db)
+    old = db.get(LazyUsageRun, old_id)
+    ledger = {add(name)["ref"]: {"revision": name, "execution_id": name, "outcome": "unverified"}
+              for name in ("a", "b")}
+    rt._checkpoint(old, ledger=ledger)
+    db.commit()
+    rt.stop_run(db, old_id, "operator")
+    new_id = rt.activate_run(db, "operator", max_active_work_items_per_operator=1)["id"]
+    status = rt.wip_status(db, "operator")
+    assert (status["active_items"], status["cap"]) == (2, 1)
+    run = db.get(LazyUsageRun, new_id)
+    assert rt._reserve_wip(db, run, add("c"), {"task_id": "c"}, "new",
+                           rt.refresh_frontier(["odysseus"])) == (None, "max_active_work_items_per_operator")
+
+
+def test_wip_releases_only_on_exact_verified_and_shipped_delivery(db, frontier, monkeypatch):
+    add, records = frontier
+    task = add("a", write=True, verification_route="V3_INDEPENDENT_MODEL_ADJUDICATION", requires_deployment=True)
+    new_task = add("b")
+    run_id = rt.activate_run(db, "operator", max_active_work_items_per_operator=1)["id"]
+    run = db.get(LazyUsageRun, run_id)
+    snapshot = rt.refresh_frontier(["odysseus"])
+    meta, body = rt._contract(snapshot, task)
+    revision = rt.card_revision(meta, body)
+    key, _ = rt._reserve_wip(db, run, task, meta, revision, snapshot)
+    rt._checkpoint(run, wip_item=key, dispatch_write=True)
+    db.commit()
+    rt._bind_wip_execution(db, run, meta, revision, "delivery")
+    head, merge_sha = "a" * 40, "b" * 40
+    db.add(EstateExecution(id="delivery", objective=task["ref"], executor="codex-write",
+                           provider="codex", host_id=LAB, repo_id="odysseus", lifecycle_state="succeeded",
+                           worktree_resolution="finalized", result_json=json.dumps({"ok": True}),
+                           finalization_json=json.dumps({"committed": True, "commit_sha": head})))
+    db.commit()
+    evidence = {"ref": "owner shipment record", "execution_id": "delivery", "task_revision": revision,
+                "commit_sha": head}
+    done = _finish_wip_card(task, records, acceptance_evidence=[evidence])
+
+    def stage(**changes):
+        _edit_wip_card(done, **changes)
+        rt._reconcile_wip(db, run, rt.refresh_frontier(["odysseus"]))
+        return rt.wip_status(db, "operator")["items"][0]["stage"]
+
+    assert stage() == "verification"
+    review = {"verdict": "approve", "reviewer_provider": "claude-opus-5-5", "commit_sha": head}
+    check = {"result": "pass", "commit_sha": head, "ref": "CI", "verified_by": "fixture"}
+    assert stage(verification_evidence=[check], review_evidence=[{**review, "commit_sha": merge_sha}]) == "independent_review"
+    assert stage(review_evidence=[{**review, "verdict": "reject"}]) == "independent_review"
+    assert stage(review_evidence=[review], acceptance_evidence=[{**evidence, "task_revision": "stale"}]) == "owner_acceptance"
+    assert stage(acceptance_evidence=[{**evidence, "commit_sha": merge_sha}]) == "owner_acceptance"
+    assert stage(acceptance_evidence=[evidence]) == "merge"
+    assert stage(acceptance_evidence=[{**evidence, "merge_sha": merge_sha, "deployment": "not_required"}]) == "deployment"
+    _edit_wip_card(done, acceptance_evidence=[{**evidence, "merge_sha": merge_sha,
+                                               "deployed_sha": merge_sha, "deployment_ref": "smoke"}])
+    monkeypatch.setattr(estate_router, "run_task", lambda task: read_result())
+    monkeypatch.setattr(rt, "_usage_block", lambda *args: None)
+    assert rt.advance(db, run_id)["checkpoint"]["task_ref"] == new_task["ref"]
+    assert db.get(cdb.LazyUsageWorkItem, ("operator", "odysseus", "a")).state == "complete"
+
+
+def test_wip_parked_card_survives_restart_and_readmits_first_within_cap(db, frontier, monkeypatch):
+    add, records = frontier
+    first = add("z-park")
+    monkeypatch.setattr(estate_router, "run_task", lambda task: read_result())
+    monkeypatch.setattr(rt, "_usage_block", lambda *args: None)
+    writer = client(["estate:execute"])
+    run_id = writer.post("/api/lazy-usage/start", json={"max_active_work_items_per_operator": 1}).json()["id"]
+    rt.advance(db, run_id)
+    request = {"task_ref": first["ref"], "evidence": "owner consent request filed", "next_step": "Resume after consent"}
+    path = "/api/lazy-usage/wip/park"
+    assert client(["estate:read"]).post(path, json=request).status_code == 403
+    _edit_wip_card(_wip_card_path(first), protected_gate="quota-reset")
+    assert writer.post(path, json=request).status_code == 409
+    _edit_wip_card(_wip_card_path(first), protected_gate="people-consent")
+    assert client(["estate:execute"], "another").post(path, json=request).status_code == 409
+    assert writer.post(path, json=request).status_code == 200
+    second = add("a-current")
+    with cdb.SessionLocal() as restarted:
+        assert rt.advance(restarted, run_id)["checkpoint"]["task_ref"] == second["ref"]
+    status = writer.get("/api/lazy-usage/status").json()["wip"]
+    assert status["active_items"] == status["parked_unfinished"] == 1
+    parked = next(item["parking"] for item in status["items"] if item["state"] == "parked")
+    assert (parked["blocker"], parked["owner"], parked["evidence"], parked["next_step"]) == (
+        "people-consent", "operator", request["evidence"], request["next_step"])
+    assert parked["recheck_trigger"]
+    _edit_wip_card(_wip_card_path(first), protected_gate=None, title="Consent recorded")
+    add("b-new")
+    paused = rt.advance(db, run_id)
+    assert paused["checkpoint"]["wip_denials"][first["ref"]] == "max_active_work_items_per_operator"
+    item = db.get(cdb.LazyUsageWorkItem, ("operator", "odysseus", "a-current"))
+    _finish_wip_card(second, records, acceptance_evidence=[
+        {"ref": "accepted advisory result", "task_revision": item.revision, "execution_id": item.execution_id}])
+    rt.resume_run(db, run_id, "operator")
+    assert rt.advance(db, run_id)["checkpoint"]["task_ref"] == first["ref"]
+    status = writer.get("/api/lazy-usage/status").json()["wip"]
+    assert status["active_items"] == 1 and status["parked_unfinished"] == 0
+
+
+def test_wip_parking_fences_preparation_and_records_third_park_exception(db, frontier):
+    add, _ = frontier
+    tasks = [add(name, protected_gate="credential") for name in ("a", "b", "c")]
+    run_id = rt.activate_run(db, "operator", max_active_work_items_per_operator=1)["id"]
+    run = db.get(LazyUsageRun, run_id)
+    snapshot = rt.refresh_frontier(["odysseus"])
+    for index, task in enumerate(tasks):
+        meta, body = rt._contract(snapshot, task)
+        key, _ = rt._reserve_wip(db, run, task, meta, rt.card_revision(meta, body), snapshot)
+        db.commit()
+        if index == 0:
+            rt._checkpoint(run, wip_item=key, phase="preparing")
+            db.commit()
+            with pytest.raises(rt.RunError, match="unsettled"):
+                rt.park_work_item(db, "operator", task["ref"], "evidence", "next step")
+            db.rollback()
+            rt._checkpoint(run, phase="idle")
+            db.commit()
+        if index == 2:
+            with pytest.raises(rt.RunError, match="operator exception"):
+                rt.park_work_item(db, "operator", task["ref"], "evidence", "next step")
+            db.rollback()
+            status = rt.park_work_item(db, "operator", task["ref"], "evidence", "next step", exception="owner exception")
+            assert status["parked_unfinished"] == 3
+            row = db.get(cdb.LazyUsageWorkItem, ("operator", "odysseus", "c"))
+            assert row.parking_exceptions[0]["rationale"] == "owner exception"
+        else:
+            rt.park_work_item(db, "operator", task["ref"], "evidence", "next step")
+
+
 def test_tranche_end_and_sweep_append_c1_result_once_after_restart(db, frontier, monkeypatch):
     from src import merge_evaluation_stage as stage
 

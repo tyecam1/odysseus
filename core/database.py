@@ -1099,6 +1099,41 @@ class LazyUsageRun(TimestampMixin, Base):
     )
 
 
+class LazyUsageWipPolicy(Base):
+    """Owner-wide opt-in and transaction lock for card admissions."""
+    __tablename__ = "lazy_usage_wip_policies"
+
+    owner = Column(String, primary_key=True)
+    cap = Column(Integer, nullable=False, default=0)
+    history_reconciled = Column(Boolean, nullable=False, default=False)
+
+    __table_args__ = (CheckConstraint("cap BETWEEN 0 AND 2", name="ck_lazy_usage_wip_cap"),)
+
+
+class LazyUsageWorkItem(TimestampMixin, Base):
+    """A reservation survives its runs and is independent of worker leases."""
+    __tablename__ = "lazy_usage_work_items"
+
+    owner = Column(String, ForeignKey("lazy_usage_wip_policies.owner"), primary_key=True)
+    repo_id = Column(String, primary_key=True)
+    task_id = Column(String, primary_key=True)
+    task_ref = Column(String, nullable=False)
+    revision = Column(String, nullable=False)
+    state = Column(String, nullable=False, default="active")
+    stage = Column(String, nullable=False, default="reserved")
+    run_id = Column(String, nullable=True)
+    execution_id = Column(String, nullable=True)
+    requires_review = Column(Boolean, nullable=False, default=False)
+    requires_deployment = Column(Boolean, nullable=False, default=False)
+    parking = Column(JSON, nullable=True)
+    parking_exceptions = Column(JSON, nullable=False, default=list)
+
+    __table_args__ = (
+        CheckConstraint("state IN ('active', 'parked', 'complete')", name="ck_lazy_usage_work_item_state"),
+        Index("ix_lazy_usage_work_items_owner_state", "owner", "state"),
+    )
+
+
 class BenchmarkResult(TimestampMixin, Base):
     """Per-model/task-class local benchmark evidence (LM1,
     docs/aoteru-local-model-benchmark-routing.agent-task.md). Extends the
