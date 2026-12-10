@@ -302,3 +302,24 @@ The lab writer's sandbox has no transport (executions 2fe351ec and 098b13e5), so
 - The `glm-5.4` override was not honoured: the response still reported `glm-5.3`. `glm-5.4` is therefore not attested through this launcher. Moving the launcher default is a lab-host step for the controller, not this card, and the currency gate stays open.
 - **Estate canary, standard GLM** (`am ask --capability code-strong --allow-paid --paid-provider glm`, exact-input sentinel): `ok: true`, `executor: glm`, lab host, `exit_code: 0`, exact match, `concrete_model: glm-5.3`, `model_unverified: false`.
 - **Estate canary, Flash:** not run. A positive `/api/estate/run` Flash canary needs `glm-flash` in the lab's `qualified_executors` first. After the config PR merges and deploys, the controller runs `--paid-provider glm-flash` and reverts if it fails.
+
+## Flash lab registry change
+
+The `opus-decision-glm-20261210` next step adds `glm-flash` to
+the lab host for explicit read-only mechanical work.
+[Owning task decision](../../automation/review/agent-tasks/ready/2026-11-09-qualify-glm-and-glm-flash-on-lab-odysseus.agent-task.md)
+
+Both controller `claude-glm-flash` launcher runs (default and explicit Flash
+override) matched the exact sentinel, exited with code `0`, and reported
+`glm-5.3-flash` in `modelUsage`. The successful estate canary in that record
+exercised standard `glm`. [Controller canary recheck](#controller-canary-recheck-2026-12-10)
+
+This change merges only through the decision chain (deterministic checks, Sol, then the Opus decision). The controller
+owns the Flash `/api/estate/run` canary after deployment. The currency gate
+and owning task acceptance remain open. Write mode and Codex quota failover
+remain outside this change.
+
+If the deployed Flash canary fails, revert the `glm-flash` entry in the lab's
+`qualified_executors` and restart `odysseus-aoteru-lab.service` through the
+existing deployment path. Repeat the explicit Flash `/api/estate/run` request
+and confirm `error_code: provider_unqualified` and `executed: false`.

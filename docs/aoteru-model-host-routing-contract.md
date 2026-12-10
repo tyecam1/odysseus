@@ -66,7 +66,7 @@ hosts:
     worker:
       enabled: true
       transport: local
-      qualified_executors: [deterministic, local, codex, codex-write, glm, claude]
+      qualified_executors: [deterministic, local, codex, codex-write, glm, glm-flash, claude]
 
   home:
     role: worker

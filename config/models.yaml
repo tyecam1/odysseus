@@ -55,8 +55,8 @@ paid_providers:
     launchers:
       flash: claude-glm-flash
   - name: glm-flash
-    # Explicit backend route, qualified nowhere until its own real-path
-    # and model-currency evidence exists. Shares GLM account admission.
+    # Explicit lab route for read-only mechanical work. Shares GLM account
+    # admission. The deployed HTTP canary and currency gate remain open.
   - name: claude
     concrete_model_label: claude-subscription
     # Rolling subscription alias resolved by the unmodified official CLI at
