@@ -306,7 +306,7 @@ The lab writer's sandbox has no transport (executions 2fe351ec and 098b13e5), so
 ## Flash lab registry change
 
 The `opus-decision-glm-20261210` next step adds `glm-flash` to
-`hz2-workstation` for explicit read-only mechanical work.
+the lab host for explicit read-only mechanical work.
 [Owning task decision](../../automation/review/agent-tasks/ready/2026-11-09-qualify-glm-and-glm-flash-on-lab-odysseus.agent-task.md)
 
 Both controller `claude-glm-flash` launcher runs (default and explicit Flash
@@ -314,7 +314,7 @@ override) matched the exact sentinel, exited with code `0`, and reported
 `glm-5.3-flash` in `modelUsage`. The successful estate canary in that record
 exercised standard `glm`. [Controller canary recheck](#controller-canary-recheck-2026-12-10)
 
-Sol verification and the Opus decision are due before merge. The controller
+This change merges only through the decision chain (deterministic checks, Sol, then the Opus decision). The controller
 owns the Flash `/api/estate/run` canary after deployment. The currency gate
 and owning task acceptance remain open. Write mode and Codex quota failover
 remain outside this change.
