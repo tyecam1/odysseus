@@ -42,14 +42,22 @@ Source: finding N in `automation/review/2026-12-01-lazyusage-refinement-proposal
 **Goal.** When the Opus acceptance decision on a delivered card is NOT YET with a runnable next step, the card becomes a dispatchable implementation increment again. This adds no new debt type and weakens no genuine owner gate.
 
 **Steps.**
-1. Card field: a structured `acceptance_decision` on the same ready card: `outcome: not_yet`, the reviewed `commit_sha` (40 characters), `review_ref` and `judge_ref` (the Sol and Opus evidence references), and one `next_step` inside the card's `allowed_paths`. `acceptance_evidence` stays for positive acceptance only.
-2. In `_resolve_met_debts()`, retire only the matching `acceptance_after_verification` debt at the owner_acceptance gate, once the decision validates: outcome `not_yet`, `commit_sha` equal to the debt's delivery, both references present, `next_step` non-empty. Apply the same match where verification debt is converted, so reconciliation does not recreate the retired debt. Leave `_recent_blocker()` unchanged; `card_revision()` already sees the frontmatter change.
-3. Have `_task()` scope the worker objective to the `next_step` of a card carrying a validated decision.
+1. Card field: a structured `acceptance_decision` on the same ready card. It holds `outcome: not_yet`, the decided delivery's `execution_id` and reviewed `commit_sha` (40 characters), `review_ref` and `judge_ref`, a `next_step`, and `next_step_paths` (each inside the card's `allowed_paths`). The controller's existing central card-evidence change writes this field, as it already writes `verification_evidence` and `review_evidence`. The worker implements reading and validation only. `acceptance_evidence` stays for positive acceptance only.
+2. Validation, applied in `_resolve_met_debts()` and wherever verification debt is converted (so reconciliation cannot recreate a retired debt):
+   - `review_ref` resolves to a `review_evidence` entry on the card from a Sol reviewer at the same `commit_sha`, and `judge_ref` to a recorded Opus (`claude-opus-*`) decision for the same delivery;
+   - the debt is the `acceptance_after_verification` debt at the owner_acceptance gate for the ledger entry whose `execution_id` equals the decision's. A debt at the owner_approval gate and a protected handoff are never retired;
+   - `next_step` is non-empty and every `next_step_paths` entry lies inside `allowed_paths`.
+   Only then is that one debt retired. Leave `_recent_blocker()` unchanged; `card_revision()` already sees the frontmatter change.
+3. `_task()` scopes the worker objective to `next_step` only while the card's ledger entry still names the decided `execution_id`. After a later delivery, the same decision is inert even if the sha repeats.
 
 **Done when.**
 - A card with a validated NOT YET decision reaches normal Codex preflight on the same card, with the worker objective scoped to its next step (regression test).
-- Replaying the same decision cannot reopen a newer delivery. A stale decision (`commit_sha` is not the debt's delivery) and a genuine owner gate without a decision both stay parked (regression tests).
-- The full lab suite passes, and the delivery goes through the existing chain (deterministic checks, the newest Sol, the Opus decision).
+- Regression tests show each of these leaves its gate in force:
+  - a decision whose references do not resolve to a recorded Sol review and Opus decision for that delivery: owner_acceptance, owner_approval and protected handoff all stay;
+  - a stale decision (another `execution_id`), and a replay after a later delivery of the same sha;
+  - a `next_step_paths` entry outside `allowed_paths`;
+  - a genuine owner gate with no decision.
+- The full lab suite passes, and the delivery goes through the existing chain (deterministic checks, the newest Sol, the Opus decision). After merge, the controller confirms with one scoped activation that this card is no longer skipped as `no_deliverable_surface` or `write_scope_missing`.
 
 **Stops.** No change to protected gates, approval tokens or the merge pipeline; no new card or debt type.
 
