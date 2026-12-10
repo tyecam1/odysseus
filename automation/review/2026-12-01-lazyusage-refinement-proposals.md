@@ -5,7 +5,8 @@ owner/PR-path items; runs c989e02b, 03609101, 5d540fd6 — Opus verdicts `narrow
 the 2026-11-29 lane repair) plus controller observations across the same runs. Consolidated
 into one decision surface at the owner's discretion; nothing here dispatches work — each item
 becomes a card/policy change only on owner approval via the normal PR path. Seven proposals:
-four advisor-proposed (A, B, F, G) and three controller findings (C, D, E). Items marked
+four advisor-proposed (A, B, F, G) and three controller findings (C, D, E), plus six controller
+findings added on 2026-12-09 (H-M). Items marked
 **[advisor, corroborated]** were proposed independently by two different runs.
 
 ## A. Policy: recon-admission pause while approvals are owed **[advisor, corroborated]**
@@ -80,6 +81,72 @@ debts exceed a configured threshold.
 `requires_zotero_unavailable` (2) and `execution_host_unresolved` (2) skips recur silently;
 a prompt/preflight change to re-verify these before skipping would either restore eligible
 cards or produce a precise owner ask.
+
+## Addendum 2026-12-09: findings from the 7-9 December supervision **[controller]**
+
+Each item below was verified from execution records, the runtime code or a reproduced test
+failure. As with A-G, nothing here dispatches work; under AGENTS.md "Decision authority" each
+becomes a card or a change through the normal chain.
+
+## H. Code: read-only advisory dispatches time out at a fixed 180 s on large cards **[controller]**
+
+Two large PhD reconnaissance cards (daily human sign-off; J1 Christmas reactivation) failed in each activation cited here with `codex exec timed out after 180.0s` (executions `2faa569b`, `1978c3a5`;
+provider healthy). Each failure is charged as a no-delivery turn, and the one-hour failure
+backoff lets the same cards fail again in the next activation: runs `8b99277e` and `da665a46`
+ended on `max_no_delivery_turns` while other work was eligible. Run `ea4e5a50` on 9 December added two more cards with the same timeout (executions `e403da6c`, `0ec460ba`): four cards now fail this way.
+Effect: activations stop dying on the same two cards.
+Sketch: implement the ready card `2026-11-26-read-only-liveness-and-dispatch-admission`
+(design merged as #323: an inactivity timeout plus a ceiling). Until then, back a card off for
+longer after consecutive timeouts of the same kind.
+
+## I. Code: the advisor checkpoint spends a paid call while the Claude lane is failing **[controller]**
+
+Runs `4f383e19` and `c864c1da` reached their tranche, made the advisor call and recorded
+`advisor_failed_auth_failed`: one paid call charged to the run budget per tranche with no verdict (the runtime charges before calling; provider billing for the failed authentication is not shown), while the lab Claude
+lane was `auth_failed`. (Before #376, checkpoints were also skipped entirely whenever a
+recovered lease left a stale `lease_release_debt`.)
+Effect: no paid call is spent on an advisor that cannot answer; the reason is recorded instead.
+Sketch: in `advisor.can_review`, consult `estate_router.provider_allows_dispatch("claude")`
+and skip with a recorded reason when the lane is `auth_failed`.
+
+## J. Policy: the controller's reviews and the lab writer share one Codex 5-hour window **[controller]**
+
+On 7 December, controller-side Sol reviews took the account's 5-hour window to 100%. The lab
+write `5656d761` then failed with `quota_exhausted` during its full-suite step, its deliverables written but uncommitted (see K); the
+recovery debt blocked the advisor for the rest of that run.
+Effect: fewer writes start without room to finish (the estimate is conservative, not a guarantee), and controller reviews leave room
+for the lab.
+Sketch: write admission requires headroom for a whole write by the conservative token
+estimate, not only "window not nearly spent"; the controller caps its own review runs (proposed: stop at 60% of the window while a lab run is active). Record both in the routing contract.
+
+## K. Code: a write that times out after writing its deliverables leaves them uncommitted **[controller]**
+
+The agent-lobby card failed twice (`5656d761` on a usage limit, `fc9feeca` at the 30-minute
+execution limit). Both times all six deliverables were written but uncommitted, because the
+writer was still in its full-suite step; the controller recovered them by hand (published and
+merged as #375).
+Effect: a timeout late in a write keeps finalisable work.
+Sketch: the writer commits its deliverables before its own full-suite step, or the full suite
+runs out-of-band after finalisation (the controller already re-runs it per head).
+
+## L. Code: an interactive laptop card was re-adjudicated by the lab **[controller]**
+
+A PhD card with `execution_host: laptop` and `execution_mode: interactive`, in `running/`,
+was dispatched for reconnaissance by the lab run and recorded `awaiting_approval`.
+Effect: cards that only a laptop session can execute never consume lab dispatches.
+Sketch: confirm why `execution_host_not_a_worker` did not apply (the card sits in `running/`,
+not `ready/`), and make the static blocker cover it.
+
+## M. Test hygiene: an autouse conftest fixture must not request the shared `monkeypatch` **[controller]**
+
+Pipeline C3 (#381) added an autouse fixture in `tests/conftest.py` that requested
+`monkeypatch`. That moved the shared fixture's teardown after test modules' own autouse
+fixtures, so `tests/test_upload_limits_centralized.py` reloaded its module while the test's
+invalid environment was still set: 14 errors in a full-suite run, reproduced and fixed on
+#381 (patch and restore by hand).
+Effect: global test fixtures do not change other tests' teardown order.
+Sketch: one line in the testing guidance; optionally a lint for `monkeypatch` in autouse
+conftest fixtures.
 
 ## Context numbers at writing time
 
