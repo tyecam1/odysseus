@@ -64,6 +64,10 @@ verification_evidence:
     commit_sha: ddb8226ca83fdeab64388faaa0dc9c20e1439105
     ref: "docs/runtime-work-packages/2026-11-21-lazyusage-parallel-window-aware-acceptance.md (baseline/disposition document commit; controller check of 2026-11-26: file within allowed paths, Markdown only, all relative links resolve)"
     verified_by: "controller (claude-sonnet-5-5), deterministic link and scope check on the lab"
+  - result: "pass"
+    commit_sha: "4e8c984b2f2745f9538c1f3577c3afaf1dff372e"
+    ref: "lab suite at exactly this lab delivery commit (execution f6736fce, run 3dcea7aa; published tree-identical as PR #395 head e30804c0, merged 75ed333e): 11252 passed, 47 skipped, 5 xfailed, exit 0"
+    verified_by: "controller (claude-opus-5-5), 2026-12-10: full pytest suite on the lab in a throwaway worktree at exactly this commit"
 review_evidence:
   - verdict: approve
     reviewer_provider: claude-opus-5-5
@@ -80,16 +84,27 @@ review_evidence:
     execution_id: "7609c0a7-cacd-4e63-b480-a56a220bc095"
     verdict: "NOT_YET"
     summary: "Opus acceptance decision of 2026-12-07 on this delivery (merged via PR #324 after controller amendments): NOT YET; smallest next step is plan steps 2, 3 and 6 with the cap off, steps 4-5 waiting on the liveness card's advisory-ownership fault tests (see the 2026-12-07 progress check)."
+  - ref: "sol-pr395-e30804c0"
+    reviewer_provider: "gpt-6.2-sol"
+    commit_sha: "4e8c984b2f2745f9538c1f3577c3afaf1dff372e"
+    execution_id: "f6736fce-f64f-42d7-9b77-db5000b15071"
+    verdict: "CHANGES_REQUIRED"
+    summary: "Sol on PR #395 head e30804c0 (tree-identical to this commit), 2026-12-10: 3 P1 that apply after an operator opts in (_inherit_wip undercount; advance-only admission; deployment not_required trusted), 3 P2."
+  - ref: "opus-pr395-20261210"
+    reviewer_provider: "claude-opus-5-5"
+    commit_sha: "4e8c984b2f2745f9538c1f3577c3afaf1dff372e"
+    execution_id: "f6736fce-f64f-42d7-9b77-db5000b15071"
+    verdict: "NOT_YET"
+    summary: "Opus decision 2026-12-10 on PR #395: MERGE as a dormant feature (cap off by default); acceptance NOT YET. The next step fixes the opt-in issues before the cap may be enabled."
 acceptance_decision:
   outcome: "not_yet"
-  execution_id: "7609c0a7-cacd-4e63-b480-a56a220bc095"
-  commit_sha: "ddb8226ca83fdeab64388faaa0dc9c20e1439105"
-  review_ref: "sol-lab-ddb8226c-20261210"
-  judge_ref: "opus-acceptance-20261207"
-  next_step: "Implement plan steps 2, 3 and 6 at concurrency one (the cap stays off): a WIP reservation keyed on LazyUsageRun.created_by plus repo_id and task_id, a durable parked state, and a status field that reports the WIP count and denial reasons, each with its tests. Record the test evidence in the acceptance document and correct its idle-gap arithmetic (review condition 3); its disposition line is already corrected. Do not enable concurrency above one or run the canary; steps 4-5 wait for the liveness card's advisory-ownership fault tests."
+  execution_id: "f6736fce-f64f-42d7-9b77-db5000b15071"
+  commit_sha: "4e8c984b2f2745f9538c1f3577c3afaf1dff372e"
+  review_ref: "sol-pr395-e30804c0"
+  judge_ref: "opus-pr395-20261210"
+  next_step: "Keep max_active_work_items_per_operator at 0 or unset until this step is accepted. (1) On first opt-in, reserve every open card with a pending owed_reviews debt or a ledger attempt, even if its ledger entry aged out or lacks an execution_id; fail closed when the card cannot be resolved. (2) Give rows whose card is terminal with only legacy free-text acceptance stage `legacy_acceptance` in status, so a held slot is explained. (3) Accept `deployment: not_required` for a write only with a `deployment_ref`. (4) Stamp WIP denials with run and time; drop them below the cap. (5) Tests: an aged-out debt is inherited and blocks a new card at the cap; a third card is refused near a quota reset; restart through a fresh session factory. (6) In the acceptance document, attribute the full-suite pass to 4e8c984b and state the advance-only admission boundary. No concurrency above one, no canary."
   next_step_paths:
     - "src/lazy_usage_runtime.py"
-    - "core/database.py"
     - "routes/lazy_usage_routes.py"
     - "tests/test_lazy_usage_runtime.py"
     - "docs/runtime-work-packages/2026-11-21-lazyusage-parallel-window-aware-acceptance.md"
@@ -195,6 +210,11 @@ Treat a work item as occupying a WIP slot from the **first admitted substantive 
 - Unmet done-when criteria: all WIP and concurrency tests pass; status reports the WIP count and denial reasons.
 - Smallest next step (this is what the next dispatch of this card does): plan steps 2, 3 and 6 with the cap off (WIP reservation on LazyUsageRun.created_by plus repo_id/task_id, a durable parked state, a status field). Steps 4-5 wait for the liveness card's advisory-ownership fault tests.
 
-## Progress check (2026-12-10): structured NOT YET decision
+## Progress check (2026-12-10, historical): the pilot decision, now spent
 
-- The 2026-12-07 Opus NOT YET is recorded as `acceptance_decision` (finding N, #388; legacy ledger binding, finding S). Sol reviewed the lab delivery commit itself on 2026-12-10, citing the same next step. The next dispatch implements only that step, inside `next_step_paths`.
+- The 2026-12-07 Opus NOT YET is recorded as `acceptance_decision` (finding N, #388; legacy ledger binding, finding S). Sol reviewed the lab delivery commit itself on 2026-12-10, citing the same next step. That dispatch (execution f6736fce) implemented only that step; the `acceptance_decision` now on this card, recorded after #395, supersedes it.
+
+## Progress check (2026-12-10, after #395)
+
+- Steps 2, 3 and 6 merged as #395 (75ed333e), dormant with the cap off, deployed on the lab (`deploy/dev-20261210f`; one advance shows `wip.cap: null` and no denials).
+- The Opus decision records the next increment as `acceptance_decision` (bound to execution f6736fce and commit 4e8c984b); the cap stays off until that increment is accepted.
