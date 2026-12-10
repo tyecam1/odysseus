@@ -12,6 +12,15 @@ class Activation(BaseModel):
     repo_scope: list[str] | None = None
     budget_overrides: dict[str, StrictInt] | None = None
     coordinator: dict | None = None
+    max_active_work_items_per_operator: StrictInt | None = None
+
+
+class WorkItemParking(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    task_ref: str
+    evidence: str
+    next_step: str
+    exception: str | None = None
 
 
 class Supersession(BaseModel):
@@ -46,7 +55,8 @@ def setup_lazy_usage_routes():
         try:
             with get_db_session() as db:
                 return runtime.activate_run(db, owner, activation.repo_scope,
-                                            activation.budget_overrides, activation.coordinator)
+                                            activation.budget_overrides, activation.coordinator,
+                                            activation.max_active_work_items_per_operator)
         except runtime.RunError as exc:
             raise HTTPException(exc.status_code, exc.detail) from exc
 
@@ -56,12 +66,24 @@ def setup_lazy_usage_routes():
         with get_db_session() as db:
             if run_id:
                 try:
-                    return runtime.run_dict(runtime._load(db, run_id, owner))
+                    run = runtime._load(db, run_id, owner)
                 except runtime.RunError as exc:
                     raise HTTPException(exc.status_code, exc.detail) from exc
-            run = db.query(LazyUsageRun).filter_by(created_by=owner).order_by(LazyUsageRun.created_at.desc()).first()
-            return runtime.run_dict(run) if run else {"state": None, "counters": {}, "budgets": {},
+            else:
+                run = db.query(LazyUsageRun).filter_by(created_by=owner).order_by(LazyUsageRun.created_at.desc()).first()
+            view = runtime.run_dict(run) if run else {"state": None, "counters": {}, "budgets": {},
                                                      "checkpoint": {}, "owed_reviews": []}
+            return {**view, "wip": runtime.wip_status(db, owner, run)}
+
+    @router.post("/wip/park")
+    def park_work_item(request: Request, payload: WorkItemParking):
+        owner = _scope_owner(request, {"estate:execute"})
+        try:
+            with get_db_session() as db:
+                return runtime.park_work_item(db, owner, payload.task_ref, payload.evidence,
+                                              payload.next_step, payload.exception)
+        except runtime.RunError as exc:
+            raise HTTPException(exc.status_code, exc.detail) from exc
 
     @router.get("/queue")
     def queue(request: Request):
