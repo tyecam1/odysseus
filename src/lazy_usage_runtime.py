@@ -808,6 +808,10 @@ def _recent_blocker(run, ref, revision, kind=None):
     retry_due = False
     if any(d.get("acceptance_after_verification") and _debt_gate(d) == "owner_acceptance" for d in debts):
         return "awaiting_owner_acceptance"           # recording the check edits the card, so the revision moved on
+    if any(_debt_gate(d) == "verification" and _evidence_gap(d) for d in debts):
+        # A finalised write owes verification, not a repeat implementation, even after its card text moved on
+        # (recording evidence or a progress note edits the card; finding R).
+        return "awaiting_verification"
     for debt in debts:
         if not debt.get("error") or not debt.get("retry_after"):
             continue
