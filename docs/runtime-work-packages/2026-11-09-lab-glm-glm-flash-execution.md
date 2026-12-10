@@ -289,7 +289,7 @@ decision on any new qualification evidence.
 The lab writer's sandbox has no transport (executions 2fe351ec and 098b13e5), so the controller ran the canaries outside the card dispatch, as the Opus decision on #402 directed (`nondelegation_reason: final_acceptance`).
 
 - **Preflight** (`am preflight`, decision `285d288a`): `controller_retained`, accepted for `final_acceptance`. The lab host's `qualified_executors` are `deterministic`, `local`, `codex`, `codex-write`, `glm` and `claude`; `glm-flash` is not among them.
-- **Authenticated catalogue:** no interface exists in either launcher, as recorded above. The currency gate stays open.
+- **Authenticated catalogue:** this recheck did not test one. The writer's static inspection recorded above (execution 098b13e5) found no catalogue interface in either wrapper. The currency gate stays open.
 - **Launcher sentinels** (exact input, `--print --output-format json`, 120 s timeout, on the lab; only the launchers were invoked, and no launcher source, environment or key file was read):
 
 | Launcher | Model override | Exit | Exact match | Model reported in the response (`modelUsage`) |

@@ -183,9 +183,9 @@ acceptance_decision:
 - Unmet done-when criteria: sentinel prompt with checked exit code and verified model identity for Flash (no glm-flash result in the ledger); the currency gate for both models (the wrapper defaults to glm-5.3 while the public catalogue lists GLM-5.4 and GLM-5.3-Flash).
 - Smallest next step (this is what the card's next dispatch does): one lab dispatch with working transport: read the launcher-owned authenticated catalogue; run exact-input sentinel and /api/estate/run canaries for the newest standard GLM and Flash; if both pass, open a governed config PR qualifying them for read-only roles. The 12-task write-mode and quota-only failover pilot (card 2026-11-26-model-lane-refinements) then runs under this card; the chain decides it, not the owner.
 
-## Progress check (2026-12-10): structured NOT YET decision
+## Progress check (2026-12-10, historical): the #400 decision, spent by execution 098b13e5
 
-- The 2026-12-09 Opus NOT YET is recorded as `acceptance_decision` (legacy ledger binding via the owner-acceptance debt's commit, finding S). Sol reviewed PR #363's first head 097051f0, tree-identical to the delivery commit, and cited the same delivery. The next dispatch implements only the recorded step, inside `next_step_paths`.
+- The 2026-12-09 Opus NOT YET was recorded as `acceptance_decision` (legacy ledger binding via the owner-acceptance debt's commit, finding S). Sol reviewed PR #363's first head 097051f0, tree-identical to the delivery commit, and cited the same delivery. That dispatch (execution 098b13e5) implemented only the recorded step; the `acceptance_decision` now on this card, recorded after #402, supersedes it.
 - This card has `requires_web: true`; a lab without web access may skip it as requires_web_unavailable.
 
 ## Progress check (2026-12-10, after #402)
