@@ -82,6 +82,30 @@ review_evidence:
   - verdict: "approve"
     reviewer_provider: "claude-opus-5-5"
     ref: "Scoped: Opus decision 2026-12-07 on PR #363 head 097051f0 (Codex delivery 1349b85d): INDEPENDENT REVIEW APPROVE_AFTER_FIX; three fixes applied at 843f847f; Sol APPROVE. Condition satisfied: fixes 843f847f Sol-approved - chain complete under AGENTS.md Decision authority, recorded as approve."
+  - ref: "sol-pr363-097051f0-20261207"
+    reviewer_provider: "gpt-6.2-sol"
+    commit_sha: "1349b85daa886c25f0b3235b3561a3518405d653"
+    execution_id: "2fe351ec-a841-4da8-be55-1fb762d2544f"
+    verdict: "CHANGES_REQUIRED"
+    summary: "Sol review of PR #363 first head 097051f0, tree-identical to this delivery commit (lab 1349b85d): CHANGES_REQUIRED on the work-package document (an unsupported deployed-refusal claim, an unqualified 'Ready' label, a dropped task identifier); the fixes landed at 843f847f before the merge. Reviewed the PR diff only; Flash canary, model currency, write mode and failover were not in scope and remain unproven."
+  - ref: "opus-acceptance-glm-20261209"
+    reviewer_provider: "claude-opus-5-5"
+    commit_sha: "1349b85daa886c25f0b3235b3561a3518405d653"
+    execution_id: "2fe351ec-a841-4da8-be55-1fb762d2544f"
+    verdict: "NOT_YET"
+    summary: "Opus acceptance decision of 2026-12-09 on this delivery: NOT YET. Opus assessed the merged state of PR #363 (merge a764c3a4, head 843f847f, after controller fixes); this row carries the legacy ledger delivery commit 1349b85d, which is tree-identical to the pre-fix head 097051f0, because the decision binds to the delivery's own debt commit. Standard GLM is addressable and attested (glm-5.3); unmet are the Flash sentinel with checked exit code and verified model identity, and the currency gate for both models."
+acceptance_decision:
+  outcome: "not_yet"
+  execution_id: "2fe351ec-a841-4da8-be55-1fb762d2544f"
+  commit_sha: "1349b85daa886c25f0b3235b3561a3518405d653"
+  review_ref: "sol-pr363-097051f0-20261207"
+  judge_ref: "opus-acceptance-glm-20261209"
+  next_step: "Run one lab dispatch with working transport: read the launcher-owned authenticated model catalogue; run exact-input sentinel and /api/estate/run canaries for the newest standard GLM and for GLM Flash, recording exit status and verified model identity in the evidence record; if both pass, open a governed config PR qualifying them for read-only roles only. Do not enable write mode or failover here, and do not claim Flash qualified without its own passing canary. The write-mode and quota-only failover pilot is decided by the chain, not in this step."
+  next_step_paths:
+    - "config/models.yaml"
+    - "config/estate.yaml"
+    - "config/routing.yaml"
+    - "docs/runtime-work-packages/2026-11-09-lab-glm-glm-flash-execution.md"
 ---
 
 ## Plan (drafted 2026-11-26 by GLM-5.3, same-family GLM and not a verdict; step 0 is to verify it against HEAD)
@@ -142,3 +166,8 @@ review_evidence:
 - Delivered so far: PR #363 merge a764c3a427982c09c2f11102a2fa21fa861f96ab (head 843f847f): standard GLM advisory admitted (glm-5.3 attested, aa8688bf); Codex stays the default.
 - Unmet done-when criteria: sentinel prompt with checked exit code and verified model identity for Flash (no glm-flash result in the ledger); the currency gate for both models (the wrapper defaults to glm-5.3 while the public catalogue lists GLM-5.4 and GLM-5.3-Flash).
 - Smallest next step (this is what the card's next dispatch does): one lab dispatch with working transport: read the launcher-owned authenticated catalogue; run exact-input sentinel and /api/estate/run canaries for the newest standard GLM and Flash; if both pass, open a governed config PR qualifying them for read-only roles. The 12-task write-mode and quota-only failover pilot (card 2026-11-26-model-lane-refinements) then runs under this card; the chain decides it, not the owner.
+
+## Progress check (2026-12-10): structured NOT YET decision
+
+- The 2026-12-09 Opus NOT YET is recorded as `acceptance_decision` (legacy ledger binding via the owner-acceptance debt's commit, finding S). Sol reviewed PR #363's first head 097051f0, tree-identical to the delivery commit, and cited the same delivery. The next dispatch implements only the recorded step, inside `next_step_paths`.
+- This card has `requires_web: true`; a lab without web access may skip it as requires_web_unavailable.
