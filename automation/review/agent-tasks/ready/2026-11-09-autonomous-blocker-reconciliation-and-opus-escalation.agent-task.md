@@ -8,8 +8,10 @@ priority: high
 task_type: orchestration-reliability
 created_by: operator-directed-chatgpt
 created_at: 2026-11-09T12:31:00+00:00
-executor: claude_subscription
-execution_mode: staged-implementation-and-real-path-pilot
+updated_at: 2026-12-10
+executor: codex
+execution_mode: single-delivery
+execution_host: lab
 requires_remote_compute: true
 requires_local_model: false
 requires_zotero: false
@@ -24,7 +26,32 @@ branch: dev
 related_tasks:
   - 2026-09-01-human-attention-wip-autonomous-dispatch
   - 2026-09-13-operating-contract-model-role-evaluation-system
+allowed_paths:
+  - src/lazy_usage_runtime.py
+  - tests/test_lazy_usage_runtime.py
+forbidden_paths:
+  - "**/.env"
+  - "**/secrets/**"
+  - "**/*credential*"
 ---
+
+## Current increment (2026-12-10): a NOT YET acceptance re-queues its next step (finding N)
+
+Source: finding N in `automation/review/2026-12-01-lazyusage-refinement-proposals.md`. The design comes from a Sol (gpt-6.2-sol) consultation of 2026-12-10, applied by the controller. This increment supersedes the plan below for this dispatch; the plan is kept as history.
+
+**Goal.** When the Opus acceptance decision on a delivered card is NOT YET with a runnable next step, the card becomes a dispatchable implementation increment again. This adds no new debt type and weakens no genuine owner gate.
+
+**Steps.**
+1. Card field: a structured `acceptance_decision` on the same ready card: `outcome: not_yet`, the reviewed `commit_sha` (40 characters), `review_ref` and `judge_ref` (the Sol and Opus evidence references), and one `next_step` inside the card's `allowed_paths`. `acceptance_evidence` stays for positive acceptance only.
+2. In `_resolve_met_debts()`, retire only the matching `acceptance_after_verification` debt at the owner_acceptance gate, once the decision validates: outcome `not_yet`, `commit_sha` equal to the debt's delivery, both references present, `next_step` non-empty. Apply the same match where verification debt is converted, so reconciliation does not recreate the retired debt. Leave `_recent_blocker()` unchanged; `card_revision()` already sees the frontmatter change.
+3. Have `_task()` scope the worker objective to the `next_step` of a card carrying a validated decision.
+
+**Done when.**
+- A card with a validated NOT YET decision reaches normal Codex preflight on the same card, with the worker objective scoped to its next step (regression test).
+- Replaying the same decision cannot reopen a newer delivery. A stale decision (`commit_sha` is not the debt's delivery) and a genuine owner gate without a decision both stay parked (regression tests).
+- The full lab suite passes, and the delivery goes through the existing chain (deterministic checks, the newest Sol, the Opus decision).
+
+**Stops.** No change to protected gates, approval tokens or the merge pipeline; no new card or debt type.
 
 ## Plan (drafted 2026-11-26 by GLM-5.3, same-family GLM and not a verdict; step 0 is to verify it against HEAD)
 **Goal in one line.** Recheck blocked/ready/human-gated cards and autonomously resolve, reroute or retire them, qualifying Opus-medium adjudication only within existing authority.
@@ -36,7 +63,7 @@ related_tasks:
 3. Ship the smallest legal remedy inside each owner queue (fix access/configuration, retrieve evidence, close/reclassify stale cards). Test: queue updates match acceptance evidence; cross-repo access stays read-only.
 4. Check live provider/CLI/model-currency evidence for an authenticated `opus` medium-effort route; if none, record the qualification gap and implement the minimum compliant integration under the existing router. Test: no claim that the Codex-only paid router supports Opus; Opus calls de-duplicated on work-item ID plus evidence revision.
 5. Run a pilot sample covering the five required cases with qualified independent verification. Test: results and evidence recorded per owner.
-**Done when:**
+**Done when (original plan; this dispatch uses the current increment's done-when above):**
 - Every stale/genuine card is resolved, rerouted, retired or classified `protected_human_gate` with a minimal decision packet only after no permitted route suffices
 - Opus qualification either demonstrated via an authorised route or the integration gap explicitly recorded
 **Risks and stops:**
