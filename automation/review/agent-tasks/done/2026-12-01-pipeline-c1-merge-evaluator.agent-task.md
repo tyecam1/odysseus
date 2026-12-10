@@ -3,7 +3,7 @@ artifact_type: agent-task
 task_schema: agent-task/v2
 task_id: 2026-12-01-pipeline-c1-merge-evaluator
 title: "Merge-eligibility evaluator + per-repo merge-policy table"
-status: ready
+status: done
 priority: high
 task_type: implementation
 created_by: operator-directed-claude-code
@@ -48,6 +48,17 @@ verification_evidence:
     commit_sha: "8df36f7f0d75dd8a6dbeeff6c8f8705b690deeb0"
     ref: "lab /tmp/debtsuites-20261207/8df36f7f0d.log: 11010 passed, 0 failed; published as PR #360"
     verified_by: "controller (claude-opus-5-5), 2026-12-07: full pytest suite on the lab in a throwaway worktree at exactly this commit"
+review_evidence:
+  - verdict: "changes_required"
+    reviewer_provider: "gpt-6.2-sol"
+    commit_sha: "31a676e2"
+    ref: "Sol on PR #360 head 31a676e2: CHANGES_REQUIRED; its P1s are held as enablement conditions N4-N6 (Opus decisions 0909/0909b)."
+  - verdict: "approve"
+    reviewer_provider: "claude-opus-5-5"
+    commit_sha: "31a676e2"
+    ref: "Opus acceptance decision 2026-12-10: ACCEPT against done-when (see acceptance_evidence); live MERGE stays gated by the enablement conditions."
+acceptance_evidence:
+  - "Opus (claude-opus-5-5) 2026-12-10: ACCEPT against done-when. Lab suite green on delivery 8df36f7f (11010 passed); merged head 31a676e2 on dev d51fe69a: 11207 passed. Live dry-run: run e5eb21ba activation batch 2026-12-10T15:25:09Z, real GitHub reads, 10 events: odysseus 9 PARK each with debt (6 protected_gate_scan_missing_or_unbound, 3 pr_state_or_target_unverified = draft PRs); misumi #110 OWNER_TAP repository_owner_paths; no publisher plan; merge_control suspended false, audit_ok true. Review: Sol gpt-6.2-sol on 31a676e2 CHANGES_REQUIRED, P1s held as enablement conditions N4-N6 (Opus 0909/0909b). Live MERGE stays gated by N1-N7."
 ---
 
 ## Plan (from the governing plan authored by claude-opus-5-5, 2026-12-01; step 0 verifies against HEAD)
@@ -64,3 +75,7 @@ verification_evidence:
 **Done-when:** lab suite green on the delivery commit; step-4 tests pass; one live dry-run recorded; card moves to awaiting acceptance.
 
 **Stops:** never merges without the exact-commit suite green and a review verdict; never touches owner-tap repos in live mode; no silent PARK (debt recorded with reason).
+
+## Follow-up (2026-12-10, Opus acceptance)
+
+- Enablement condition N8 (recorded on the C4 card's list): nothing writes the evaluator's inputs onto cards (`linked_pr`, `protected_gate_scan`, suite and review citations), and `delivery_sha` association cannot match a published PR whose commit was re-created tree-identically. Until N8 is fixed, live mode only PARKs.
