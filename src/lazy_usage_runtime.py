@@ -542,7 +542,53 @@ def _write_scope(repo_id, meta):
     return {"allowed": allowed, "denied": list(dict.fromkeys([*denied, card_dir]))}
 
 
-def _task(record, meta, body, kind=None):
+def _acceptance_increment(run, task_ref, meta):
+    """Return the owner card's reviewed follow-up for the current delivery, if runnable."""
+    decision = meta.get("acceptance_decision")
+    if not isinstance(decision, dict) or decision.get("outcome") != "not_yet":
+        return None
+    delivery = (run.checkpoint.get("ledger") or {}).get(task_ref) or {}
+    execution_id, sha = decision.get("execution_id"), decision.get("commit_sha")
+    if (not merge_evaluator._text(execution_id) or execution_id != delivery.get("execution_id")
+            or not merge_evaluator._sha(sha) or sha != delivery.get("delivery_sha")):
+        return None
+    allowed, paths = meta.get("allowed_paths"), decision.get("next_step_paths")
+    if (not merge_evaluator._text(decision.get("next_step")) or not isinstance(paths, list) or not paths
+            or not isinstance(allowed, list) or not allowed or not all(merge_evaluator._text(p) for p in allowed)):
+        return None
+    repo, bucket, _ = portfolio.parse_ref(task_ref)
+    kind = _classify({"repo_id": repo, "bucket": bucket}, meta)
+    if bucket != "ready" or not _writes(kind, meta) or _static_blocker(kind, meta, True):
+        return None
+
+    # Both citations are records in the existing controller-owned review_evidence list.
+    # An Opus NOT YET verdict carries its execution id as well as the reviewed commit.
+    reviews = meta.get("review_evidence")
+    review_ref, judge_ref = decision.get("review_ref"), decision.get("judge_ref")
+    if not isinstance(reviews, list) or not all(merge_evaluator._text(ref) for ref in (review_ref, judge_ref)):
+        return None
+    review = [row for row in reviews if isinstance(row, dict) and row.get("ref") == review_ref]
+    judge = [row for row in reviews if isinstance(row, dict) and row.get("ref") == judge_ref]
+    if (len(review) != 1 or review[0].get("commit_sha") != sha
+            or not merge_evaluator.sol_model(review[0].get("reviewer_provider"))
+            or review[0].get("execution_id", execution_id) != execution_id):
+        return None
+    if (len(judge) != 1 or judge[0].get("commit_sha") != sha or judge[0].get("execution_id") != execution_id
+            or not re.fullmatch(r"claude-opus-[0-9][a-z0-9.-]*", str(judge[0].get("reviewer_provider", "")))
+            or str(judge[0].get("verdict", "")).lower() != "not_yet"):
+        return None
+
+    # Evaluate literal paths with the worker's own glob rules before narrowing its scope.
+    from src.estate_worker import _scope_violation
+
+    scope = _write_scope(repo, meta)
+    if any(not merge_evaluator._path(path) or "*" in path or "?" in path or "\0" in path
+           or _scope_violation(path, scope["allowed"], scope["denied"]) for path in paths):
+        return None
+    return decision
+
+
+def _task(record, meta, body, kind=None, *, increment=None):
     kind = kind or _classify(record, meta)
     assessment = kind == "reconnaissance"
     write = _writes(kind, meta)
@@ -555,6 +601,10 @@ def _task(record, meta, body, kind=None):
     rid, bucket, name = portfolio.parse_ref(record["ref"])
     contract_path = str(Path(portfolio.LAYOUT[rid][0]) / bucket / name)
     contract = "the ledger fix-round card below" if record.get("fix_round_id") else contract_path
+    if increment is not None:
+        body = ("Implement only this next step from the recorded NOT YET decision.\n"
+                + increment["next_step"] + "\nWrite only to these paths: "
+                + json.dumps(increment["next_step_paths"]))
     objective = (f"Execute the owning task {record['ref']} ({contract}) under {INITIALIZER}. "
                  "Read AGENTS.md and the task contract; preserve protected gates and owner authority. "
                  "Use deterministic checks and independent verification as required. "
@@ -573,8 +623,8 @@ def _task(record, meta, body, kind=None):
                       "not record prompt-application or prompt-evolution traces: the controller records those "
                       "after verification and review.")
     if write and kind in REVIEW_SIDE_KINDS:
-        scope = _write_scope(record["repo_id"], meta)
-        objective += ("\nDeliver a review-side artifact only. Write only under: " + ", ".join(scope["allowed"]) +
+        allowed = increment["next_step_paths"] if increment is not None else _allowed_paths(meta)
+        objective += ("\nDeliver a review-side artifact only. Write only under: " + ", ".join(allowed) +
                       ". Never edit the owner task cards, canonical files or anything outside those paths, and "
                       "never mark the task done or record an approval: owner acceptance is a separate step.")
     return {"task_class": "implementation" if write else "repository-reconnaissance",
@@ -660,21 +710,29 @@ def _resolve_met_debts(run, task_ref, frontier):
     meta = _card_meta({"task_ref": task_ref, "repo_id": task_ref.split(":", 1)[0]}, frontier)
     kept = []
     owed = run.checkpoint.get("owed_reviews", [])
+    increment = _acceptance_increment(run, task_ref, meta)
+
+    def decided(debt):
+        return (increment is not None and debt.get("execution_id") == increment["execution_id"]
+                and debt.get("commit_sha") == increment["commit_sha"])
+
     verified_now = any(_task_key(d.get("task_ref") or "?:?") == key and _debt_gate(d) == "verification"
-                       and _verification_recorded(meta, d.get("commit_sha")) and not _settled_after(run, key, d)
+                       and not decided(d) and _verification_recorded(meta, d.get("commit_sha"))
+                       and not _settled_after(run, key, d)
                        for d in owed)
     for debt in owed:
         if _task_key(debt.get("task_ref") or "?:?") == key:
             gate = _debt_gate(debt)
-            if gate == "owner_acceptance" and verified_now:
-                continue                  # an older commit's acceptance is replaced by the newly verified one
+            if gate == "owner_acceptance" and (verified_now or
+                                              (decided(debt) and debt.get("acceptance_after_verification") is True)):
+                continue                  # replaced by newer verification or retired by this delivery's decision
             if gate == "owner_approval" and _approval_valid(meta, task_ref.split(":", 1)[0]):
                 continue
             if gate == "verification" and _verification_recorded(meta, debt.get("commit_sha")):
                 # The deterministic check is now on the card, so the finalised write is ready for the owner:
                 # queue its acceptance (held back by any open review debt) instead of leaving the task with no
                 # open item, which made it eligible for a repeat dispatch (Sol review of #301-#304).
-                if not _settled_after(run, key, debt):
+                if not decided(debt) and not _settled_after(run, key, debt):
                     kept.append({**{k: v for k, v in debt.items() if k not in {"evidence_gap", "error"}},
                                  "gate": "owner_acceptance", "acceptance_after_verification": True,
                                  "next_action": "owner_acceptance_and_required_independent_verification"})
@@ -864,7 +922,10 @@ def _assess(frontier, run, record):
         verdict["blocker"] = "repo_lease_held"
     if verdict["blocker"]:
         return verdict
-    task, write = _task(record, meta, body, kind)
+    increment = _acceptance_increment(run, record["ref"], meta)
+    if increment is not None:
+        verdict["scope"]["allowed"] = increment["next_step_paths"]
+    task, write = _task(record, meta, body, kind, increment=increment)
     route = estate_router.resolve_route(task, record_decision=False)
     selected = route.get("route") or {}
     if not _reviewer_allowed(record, meta, selected):

@@ -300,6 +300,152 @@ def test_stop_before_dispatch_releases_exact_owned_lease(db, frontier, monkeypat
     assert db.query(ParkLease).one().status == "released"
 
 
+@pytest.fixture
+def pending_increment():
+    sha = "a" * 40
+    execution_id = "first-delivery"
+    return {
+        "acceptance_decision": {"outcome": "not_yet", "execution_id": execution_id, "commit_sha": sha,
+                                "review_ref": "sol-review", "judge_ref": "opus-decision",
+                                "next_step": "Handle the empty input in the existing parser.",
+                                "next_step_paths": ["src/nested/parser.py"]},
+        "review_evidence": [
+            {"ref": "sol-review", "reviewer_provider": "gpt-6.2-sol",
+             "commit_sha": sha, "verdict": "CHANGES_REQUIRED"},
+            {"ref": "opus-decision", "reviewer_provider": "claude-opus-5-5",
+             "commit_sha": sha, "execution_id": execution_id, "verdict": "NOT_YET"},
+        ],
+        "verification_evidence": [{"ref": "lab-suite", "verified_by": "lab", "commit_sha": sha, "result": "pass"}],
+    }
+
+
+def record_pending_delivery(db, run_id, ref, *, execution_id="first-delivery", gate="owner_acceptance",
+                            after_verification=True):
+    run = db.get(LazyUsageRun, run_id)
+    sha = "a" * 40
+    rt._ledger_put(run, ref, "old-card-revision", "implementation", "delivered_pending_acceptance",
+                   execution_id, delivery_sha=sha)
+    debt = {"task_ref": ref, "execution_id": execution_id, "commit_sha": sha, "gate": gate}
+    if gate == "owner_acceptance":
+        debt["acceptance_after_verification"] = after_verification
+    elif gate == "verification":
+        debt["evidence_gap"] = True
+    rt._set_review_debts(run, [debt])
+    db.commit()
+    return debt
+
+
+@pytest.mark.parametrize("gate", ["owner_acceptance", "verification"])
+def test_not_yet_dispatches_only_the_next_step(db, frontier, monkeypatch, pending_increment, gate):
+    add, _ = frontier
+    ref = add(write=True, **pending_increment)["ref"]
+    worker = write_setup(db, monkeypatch)
+    run_id = activate(db)
+    record_pending_delivery(db, run_id, ref, gate=gate)
+    preflight_calls = []
+
+    def preflight(units):
+        preflight_calls.extend(units)
+        assert worker.verbs().count("start") == 0
+        return {"ok": True}
+
+    monkeypatch.setattr(rt, "delegation_preflight", preflight)
+    result = rt.advance(db, run_id)
+    assert result["owed_reviews"] == []
+    assert result["checkpoint"]["task_ref"] == ref
+    assert result["checkpoint"]["write_scope"]["allowed"] == ["src/nested/parser.py"]
+    unit, = preflight_calls
+    assert unit["repo"] == "odysseus" and unit["paid_provider"] == "codex"
+    assert unit["requires_repo_write"] is True
+    assert ref in unit["objective"]
+    assert pending_increment["acceptance_decision"]["next_step"] in unit["objective"]
+    assert "Run the bounded owning task." not in unit["objective"]
+    assert worker.verbs().count("start") == 1
+
+
+@pytest.mark.parametrize("case", [
+    "no_decision", "missing_sol", "missing_opus", "wrong_reviewer", "wrong_judge",
+    "wrong_review_sha", "wrong_judge_execution", "wrong_verdict", "stale_decision", "wrong_debt", "same_sha_replay",
+    "out_of_scope", "denied_path", "traversal", "glob_path", "empty_step",
+])
+def test_invalid_or_replayed_not_yet_keeps_acceptance_gate(db, frontier, monkeypatch, pending_increment, case):
+    add, _ = frontier
+    decision = pending_increment["acceptance_decision"]
+    review, judge = pending_increment["review_evidence"]
+    execution_id = "first-delivery"
+    if case == "no_decision":
+        del pending_increment["acceptance_decision"]
+    elif case == "missing_sol":
+        decision["review_ref"] = "unrecorded"
+    elif case == "missing_opus":
+        decision["judge_ref"] = "unrecorded"
+    elif case == "wrong_reviewer":
+        review["reviewer_provider"] = "gpt-6.2-terra"
+    elif case == "wrong_judge":
+        judge["reviewer_provider"] = "claude-sonnet-5-5"
+    elif case == "wrong_review_sha":
+        review["commit_sha"] = "b" * 40
+    elif case == "wrong_judge_execution":
+        judge["execution_id"] = "another-delivery"
+    elif case == "wrong_verdict":
+        judge["verdict"] = "APPROVE"
+    elif case == "stale_decision":
+        decision["execution_id"] = judge["execution_id"] = "unrelated-delivery"
+    elif case == "same_sha_replay":
+        execution_id = "later-delivery"
+    elif case == "out_of_scope":
+        decision["next_step_paths"] += ["tests/test_parser.py"]
+    elif case == "denied_path":
+        pending_increment["denied_paths"] = ["src/nested/parser.py"]
+    elif case == "traversal":
+        decision["next_step_paths"] = ["src/../tests/test_parser.py"]
+    elif case == "glob_path":
+        decision["next_step_paths"] = ["src/**"]
+    elif case == "empty_step":
+        decision["next_step"] = "  "
+    ref = add(write=True, **pending_increment)["ref"]
+    run_id = activate(db)
+    debt = record_pending_delivery(db, run_id, ref, execution_id=execution_id,
+                                   gate="verification" if case == "same_sha_replay" else "owner_acceptance")
+    if case == "wrong_debt":
+        execution_id = "earlier-delivery"
+        debt = {**debt, "execution_id": execution_id}
+        rt._set_review_debts(db.get(LazyUsageRun, run_id), [debt])
+        db.commit()
+    monkeypatch.setattr(rt, "delegation_preflight", fail_dispatch)
+    result = rt.advance(db, run_id)
+    remaining, = result["owed_reviews"]
+    assert remaining["execution_id"] == execution_id
+    assert remaining["gate"] == "owner_acceptance" and remaining["acceptance_after_verification"]
+    if case != "same_sha_replay":
+        assert remaining == debt
+    assert result["checkpoint"]["skipped"][ref] == "awaiting_owner_acceptance"
+
+
+@pytest.mark.parametrize("valid", [False, True])
+@pytest.mark.parametrize("handoff", [False, True])
+def test_not_yet_preserves_protected_gates(db, frontier, monkeypatch, pending_increment, valid, handoff):
+    add, _ = frontier
+    if not valid:
+        pending_increment["acceptance_decision"]["judge_ref"] = "unrecorded"
+    record = add(write=True, approval_required=True, executor="human" if handoff else "codex", **pending_increment)
+    ref = record["ref"]
+    run_id = activate(db)
+    debt = record_pending_delivery(db, run_id, ref, gate="owner_approval")
+    run = db.get(LazyUsageRun, run_id)
+    acceptance = {**debt, "gate": "owner_acceptance", "acceptance_after_verification": True}
+    rt._set_review_debts(run, [debt, acceptance])
+    snapshot = rt.refresh_frontier(run.repo_scope)
+    rt._resolve_met_debts(run, ref, snapshot)
+    assert run.checkpoint["owed_reviews"] == [debt, acceptance]
+    verdict = rt._assess(snapshot, run, record)
+    if handoff:
+        assert verdict["blocker"] == "protected_handoff"
+    else:
+        assert verdict["kind"] == "reconnaissance" and not verdict["delivers"]
+        assert verdict["blocker"] == "awaiting_owner_acceptance"
+
+
 def test_quota_error_parks_verbatim_debt_and_other_task_continues(db, frontier, monkeypatch):
     add, _ = frontier
     add("a")
