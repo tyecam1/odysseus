@@ -33,6 +33,16 @@ forbidden_paths:
   - "**/.env"
   - "**/secrets/**"
   - "**/*credential*"
+verification_evidence:
+  - result: "pass"
+    commit_sha: "22bd60b1d83a35e0b9fdadc8389efa6376b3afe0"
+    ref: "lab suite at exactly this lab delivery commit (execution 7c1b10ba, run 275a0973; published tree-identical as PR #388 head 9faa27f4): 11239 passed, 47 skipped, 5 xfailed, exit 0. After the update from dev with #389, the merged head a1cae898 (tree-identical to lab ab4aafd5): 11240 passed, exit 0; merged as cd5f81fa."
+    verified_by: "controller (claude-opus-5-5), 2026-12-10: full pytest suite on the lab in a throwaway worktree at exactly this commit"
+review_evidence:
+  - verdict: "approve"
+    reviewer_provider: "claude-opus-5-5"
+    commit_sha: "22bd60b1d83a35e0b9fdadc8389efa6376b3afe0"
+    ref: "Opus decision 2026-12-10 on PR #388 (and #389): MERGE after #389, cross-family to the Codex author. Sol (gpt-6.2-sol) on 9faa27f4: CHANGES_REQUIRED (3 P1), adjudicated: the verified_now branch is pre-existing and only narrowed; requeue before an acceptance debt exists is the card's step 2; the Sol citation is not a gate weakness."
 ---
 
 ## Current increment (2026-12-10): a NOT YET acceptance re-queues its next step (finding N)
@@ -167,3 +177,8 @@ Stop this bounded implementation when the pilot and regression gates pass,
 record the remaining evidence-based blockers, and return to shipping-first
 execution. Expand scope only if a demonstrated failure affects the active
 delivery path. The full legacy backlog remains owned by its existing queues.
+
+## Progress check (2026-12-10)
+
+- The increment is merged (#388) and deployed on the lab (`deploy/dev-20261210c`). The card was dispatched by a scoped activation the same day (execution 7c1b10ba), confirming it is no longer skipped as `no_deliverable_surface` or `write_scope_missing`.
+- Next evidence item: one card carrying a validated `acceptance_decision` reaches Codex preflight live. Acceptance against the full done-when stays with the Opus acceptance decision.

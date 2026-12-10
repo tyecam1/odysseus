@@ -49,6 +49,10 @@ verification_evidence:
     commit_sha: "d6858aabadfa15ed76e689bbc63aedd231273f91"
     ref: "lab commit b7c8b89de881 (same tree, published as PR #380 head d6858aab): 11199 passed; targeted gate on dev plus this head 534 passed; merged 7f527ea9c71d329427afa4954d01f13949d46051"
     verified_by: "controller (claude-opus-5-5), 2026-12-10: full pytest suite on the lab in a throwaway worktree at a commit with exactly this tree"
+  - result: "pass"
+    commit_sha: "ab11528fe1f5670d5fd77cabe1fbbe115c65b2cf"
+    ref: "lab suite at exactly this commit (dev after #387, which contains C2 from #380): 11217 passed, 47 skipped, 5 xfailed, exit 0. Execution 72e313d7, a repeat dispatch caused by finding R (fixed in #389), found C2 already merged here and made no change (committed: false); this records verification of that finalised execution's commit."
+    verified_by: "controller (claude-opus-5-5), 2026-12-10: full pytest suite on the lab in a throwaway worktree at exactly this commit"
 review_evidence:
   - verdict: "approve"
     reviewer_provider: "claude-opus-5-5"
@@ -79,3 +83,7 @@ review_evidence:
 - Next evidence item: one live dry-run batch with real PR events. Acceptance against the card's full done-when stays with the Opus acceptance decision (AGENTS.md Decision authority). Run a6924eb4 on 2026-12-10 appended dry-run batches for its activation and its first periodic sweep, but every repository parked `github_read_unavailable`: the lab's `gh` credential is invalid (finding O). Next step: once the owner re-authenticates `gh` on the lab, read one activation's batch and record it here.
 - Nothing goes live before the C4 enablement conditions N1-N7.
 - At next touch: reset a stranded `fix_dispatched` row.
+
+## Progress check (2026-12-10, later)
+
+- A repeat dispatch (execution 72e313d7) followed the morning's card edit; finding R (#389, deployed) now keeps an unverified write from being re-implemented after its card is edited. The repeat made no change. Its verification is recorded above; acceptance stays owed as stated in the earlier progress check.

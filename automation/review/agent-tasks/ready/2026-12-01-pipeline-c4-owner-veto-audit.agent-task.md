@@ -49,6 +49,10 @@ verification_evidence:
     commit_sha: "6f621f3d6ef027fa3e5702711506b9eb76ced86e"
     ref: "lab merge commit 9d84214f (I2 integration onto dev after #380 and #381, with F-C4; tree 63420752 equals PR #382 head 6f621f3d): second full run 11217 passed, 47 skipped, 5 xfailed, exit 0 (the first full run had 1 failure, test_u67, a live systemd cgroup test that passed on 5 reruns; finding Q); targeted 674 passed; the F-C4 regression test fails before the fix and passes after; merged 8bf75db7c77b12d13d052978ec59b5e768d979ae"
     verified_by: "controller (claude-opus-5-5), 2026-12-10: full pytest suite on the lab in a throwaway worktree at a commit with exactly this tree"
+  - result: "pass"
+    commit_sha: "d588215d7b533e30f4507ce6c106e1e6d6a3f50f"
+    ref: "lab suite at exactly this lab delivery commit (tree-identical to PR #382's first head b1747c5e): 11201 passed, 47 skipped, 5 xfailed, exit 0."
+    verified_by: "controller (claude-opus-5-5), 2026-12-09: full pytest suite on the lab in a throwaway worktree at exactly this commit"
 review_evidence:
   - verdict: "approve"
     reviewer_provider: "claude-opus-5-5"

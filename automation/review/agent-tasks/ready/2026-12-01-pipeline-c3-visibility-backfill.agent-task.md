@@ -49,6 +49,10 @@ verification_evidence:
     commit_sha: "2e20fdb973937038543149e258ebb1e99ad3d67a"
     ref: "lab merge commit 22ee4cb6 (I1 integration onto dev after #380; tree 660c4cd8 equals PR #381 head 2e20fdb9): 11207 passed, 47 skipped, 5 xfailed; I1 targeted 208 passed; merged b44acea51ad4dcdb5b64bb06662b187bdd5ac384"
     verified_by: "controller (claude-opus-5-5), 2026-12-10: full pytest suite on the lab in a throwaway worktree at a commit with exactly this tree"
+  - result: "fail"
+    commit_sha: "15a4325fa2ce87a45975968d15ad5bf58e61bf00"
+    ref: "lab suite at exactly this lab delivery commit (tree-identical to PR #381's first head f9002c43): 11200 passed, 47 skipped, 5 xfailed, 14 errors, exit 1. The delivery's autouse conftest fixture requested monkeypatch and reordered teardown (finding M). Fixed by controller commit aa31b6fe (full suite 11200 passed, 0 errors) and merged as #381 after the I1 integration."
+    verified_by: "controller (claude-opus-5-5), 2026-12-09: full pytest suite on the lab in a throwaway worktree at exactly this commit"
 review_evidence:
   - verdict: "approve"
     reviewer_provider: "claude-opus-5-5"
@@ -79,3 +83,7 @@ review_evidence:
 - Next evidence item: one live dry-run batch with real PR events. Acceptance against the card's full done-when stays with the Opus acceptance decision (AGENTS.md Decision authority). Run a6924eb4 on 2026-12-10 appended dry-run batches for its activation and its first periodic sweep, but every repository parked `github_read_unavailable`: the lab's `gh` credential is invalid (finding O). Next step: once the owner re-authenticates `gh` on the lab, read one activation's batch and record it here.
 - Nothing goes live before the C4 enablement conditions N1-N7.
 - At next touch: reject manual `periodic-` ids; set `card_scan_at` on budget exhaustion; assert the `convert_fix` callback in the shared test stub.
+
+## Progress check (2026-12-10, later)
+
+- The lab delivery commit itself fails its suite (recorded above), so its verification debt cannot be retired by a pass. The merged result is verified on the PR head (see the earlier entry). Retiring this debt is a supersession through the existing route, which its code reserves to the owner's evidenced decision; it is left open and the card stays parked as awaiting verification, which no longer triggers re-implementation (finding R).
