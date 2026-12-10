@@ -86,9 +86,10 @@ acceptance_decision:
   commit_sha: "ddb8226ca83fdeab64388faaa0dc9c20e1439105"
   review_ref: "sol-lab-ddb8226c-20261210"
   judge_ref: "opus-acceptance-20261207"
-  next_step: "Implement plan steps 2, 3 and 6 at concurrency one (the cap stays off): a WIP reservation keyed on LazyUsageRun.created_by plus repo_id and task_id, a durable parked state, and a status field that reports the WIP count and denial reasons, each with its tests. Correct the acceptance document where it says all implementation is blocked. Do not enable concurrency above one or run the canary; steps 4-5 wait for the liveness card's advisory-ownership fault tests."
+  next_step: "Implement plan steps 2, 3 and 6 at concurrency one (the cap stays off): a WIP reservation keyed on LazyUsageRun.created_by plus repo_id and task_id, a durable parked state, and a status field that reports the WIP count and denial reasons, each with its tests. Record the test evidence in the acceptance document and correct its idle-gap arithmetic (review condition 3); its disposition line is already corrected. Do not enable concurrency above one or run the canary; steps 4-5 wait for the liveness card's advisory-ownership fault tests."
   next_step_paths:
     - "src/lazy_usage_runtime.py"
+    - "core/database.py"
     - "routes/lazy_usage_routes.py"
     - "tests/test_lazy_usage_runtime.py"
     - "docs/runtime-work-packages/2026-11-21-lazyusage-parallel-window-aware-acceptance.md"
