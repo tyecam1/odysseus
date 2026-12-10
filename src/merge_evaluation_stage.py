@@ -67,6 +67,12 @@ def _observe_files(pr, endpoint, deadline, source):
     return {**pr, "files": files, "changed_files": latest.get("changed_files")}
 
 
+def citation_comment(outcome):
+    return (f"Suite run id: {outcome['suite_run_id']}\n"
+            f"Review verdict id: {outcome['review_verdict_id']}\n"
+            f"Judge id: {outcome['judge_id'] or 'not applicable for APPROVE'}")
+
+
 def _publisher_plan(pr, outcome):
     return {
         "operation": "merge_pull_request",
@@ -74,9 +80,7 @@ def _publisher_plan(pr, outcome):
         "pull_request": pr["number"],
         "expected_head_sha": pr["head_sha"],
         "expected_base_sha": pr["base_sha"],
-        "comment": (f"Suite run id: {outcome['suite_run_id']}\n"
-                    f"Review verdict id: {outcome['review_verdict_id']}\n"
-                    f"Judge id: {outcome['judge_id'] or 'not applicable for APPROVE'}"),
+        "comment": citation_comment(outcome),
     }
 
 
@@ -199,5 +203,15 @@ def append_batch(checkpoint, stage_id, batch):
     if stage_id in ledger:
         return checkpoint
     ledger[stage_id] = batch
-    keep = sorted(ledger, key=lambda entry: ledger[entry]["at"])[-HISTORY_LIMIT:]
-    return {**checkpoint, "merge_ledger": {entry: ledger[entry] for entry in keep}}
+    # Only proposed evaluations roll off. Live receipts and unexpected
+    # entries stay available for the audit to verify or report.
+    dry_runs = [key for key, value in ledger.items() if is_dry_run_batch(value)]
+    discard = set(sorted(dry_runs, key=lambda key: ledger[key]["at"])[:-HISTORY_LIMIT])
+    return {**checkpoint, "merge_ledger": {key: value for key, value in ledger.items() if key not in discard}}
+
+
+def is_dry_run_batch(batch):
+    return (isinstance(batch, dict) and batch.get("mode") == "dry-run"
+            and isinstance(batch.get("at"), str) and isinstance(batch.get("events"), list)
+            and all(isinstance(event, dict) and "merge_sha" not in event and "comment_id" not in event
+                    for event in batch["events"]))

@@ -1038,6 +1038,8 @@ def test_fix_round_limit_counts_distinct_dispatched_rounds_and_surfaces_on_phone
 ])
 def test_residual_verdict_retains_c1_gates_and_audits_citations(db, frontier, monkeypatch, answer, docs, action, reason):
     card, _, _ = _residual_review(frontier, monkeypatch, verdict=answer, docs=docs)
+    # C4 fences MERGE on the standing grant; this test is about C1 gates and citations.
+    monkeypatch.setattr(rt.merge_control, "granted_repos", lambda *args: {"odysseus"})
     card("sol-1", "a" * 40)
     run_id = activate(db)
     rt._observe_merge_evaluation(db)

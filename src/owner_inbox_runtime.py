@@ -14,7 +14,7 @@ import time
 from datetime import timedelta
 
 from scripts.agentic_context import owner_gate_tier
-from src import fix_rounds
+from src import fix_rounds, merge_control
 from src import owner_inbox as inbox
 from src import owner_ledger as ledger
 
@@ -334,6 +334,9 @@ def apply_factory(owner: str):
         db = SessionLocal()
         try:
             op = do["op"]
+            if op == "suspend_merges":
+                merge_control.suspend(db, owner, digest)
+                return "Autonomous merges are suspended. Existing merges stay in place.", "done"
             if op == "pause_run":
                 run = db.query(LazyUsageRun).filter(LazyUsageRun.created_by == owner,
                                                     LazyUsageRun.state.notin_(rt.TERMINAL)).first()

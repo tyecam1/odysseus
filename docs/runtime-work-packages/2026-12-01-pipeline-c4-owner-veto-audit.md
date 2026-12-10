@@ -1,0 +1,19 @@
+# C4 owner veto and merge audit
+
+The controller admitted the C4 owning task under `estate-queue-priority-execution@v2` at `defd262d196885869654dabf0c1f3be8afaa5ec2`. GitHub and Git ancestry both place C1 on `dev` at `7bbb607e92663540b2ccc340b0fc5823894b348e`. The lab recorded a running `codex-write` execution and an active lease bound to this worktree. The shell had no estate CLI, and the bundled HTTP client and lab endpoint were unavailable for a nested dispatch. Remaining subscription capacity was unknown. [C1 merge on GitHub](https://github.com/tyecam1/odysseus/pull/360)
+
+## Owner controls
+
+- The authenticated phone inbox reserves `S0` for autonomous merges. `stop S0` or `pause S0` records an owner-scoped suspension in the existing decision ledger. The next C1 evaluation checks it immediately before recording a publisher plan, including when the reply lands during a GitHub read. The phone digest advertises the reply and the advisor tranche report shows suspension and audit status. The owner can clear the suspension by revoking its decision through the existing owner-scoped revocation endpoint. [Phone inbox](../../src/owner_inbox.py) · [Merge controls](../../src/merge_control.py)
+- The standing grant is an owner approval for `<repo>:policy/autonomous-merge-grant` and covers a digest of the repository's target and merge policy. The runtime reads current ledger decisions at evaluation and rechecks them before retaining a plan. A missing, revoked or out-of-scope grant routes the repository to owner-tap. The lab ledger scan found zero matching grants. [Owner ledger](../../src/owner_ledger.py) · [C1 observer](../../src/lazy_usage_runtime.py)
+- An audit error parks an otherwise eligible autonomous plan. The verifier retains live receipts beyond C1's rolling dry-run window and checks the recorded head, merge commit, publisher, and PR citation comment against GitHub. Each live receipt requires suite, review and judge IDs with matching head-bound records. The judge record also binds the reviewed verdict ID. [Verifier](../../src/merge_audit.py)
+
+## Audit and acceptance evidence
+
+On the lab, run `python -m src.merge_audit --database <lab-sqlite-snapshot> --owner <owner-principal> --require-merges` with the existing GitHub read access. The standalone command sweeps the owner's C1 ledgers and returns nonzero for an incomplete receipt, missing evidence, a mismatch, or zero verified live merges when `--require-merges` is supplied.
+
+The read-only lab database scan found one run with a C1 merge ledger and zero live receipts. The history check exited 0 with zero verified merges. The acceptance check exited 1 with `no_live_merges_verified`. The isolated tests exercised the veto and prospective revocation at the evaluation boundary and checked historical receipt retention, citation matching, and audit failure fencing. [Regression tests](../../tests/test_merge_control.py)
+
+The lab preflight selected the deterministic lane. The final focused suite passed 658 tests, and changed-path, syntax and whitespace checks passed. The full-suite attempt stopped at its five-failure limit with 1,557 passed and one skipped. All five failures reproduced on the clean admission revision with the sandbox denying TCP or Unix socket creation. Independent-review preflight reported Codex availability as unknown because the launch outcome was unrecorded. [Routing contract](../aoteru-model-host-routing-contract.md)
+
+C1 on the lab operates in dry-run mode. Live merge execution and receipt recording depend on a credentialed laptop publisher consuming the C1 plan, checking current authority at dispatch, posting the citation comment, and durably reporting the receipt. The protected merge path remains the point of authority. The deployed phone dry-run, a real merge's citation chain, green suite on the finalized commit, independent Sol verification, and Opus decision remain open. C4 remains pending acceptance and shipment.
