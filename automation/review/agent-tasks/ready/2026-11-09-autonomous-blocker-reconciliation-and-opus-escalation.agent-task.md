@@ -42,7 +42,7 @@ review_evidence:
   - verdict: "approve"
     reviewer_provider: "claude-opus-5-5"
     commit_sha: "22bd60b1d83a35e0b9fdadc8389efa6376b3afe0"
-    ref: "Opus decision 2026-12-10 on PR #388 (and #389): MERGE after #389, cross-family to the Codex author. Sol (gpt-6.2-sol) on 9faa27f4: CHANGES_REQUIRED (3 P1), adjudicated: the verified_now branch is pre-existing and only narrowed; requeue before an acceptance debt exists is the card's step 2; the Sol citation is not a gate weakness."
+    ref: "Opus decision 2026-12-10 on PR #388 head 9faa27f4 (tree-identical to this commit): MERGE, conditional on merging #389 first and updating #388 from dev, cross-family to the Codex author. The updated head a1cae898 then passed the full lab suite (11240) and merged as cd5f81fa. Sol (gpt-6.2-sol) on 9faa27f4: CHANGES_REQUIRED (3 P1), adjudicated: the verified_now branch is pre-existing and only narrowed; requeue before an acceptance debt exists is the card's step 2; the Sol citation is not a gate weakness."
 ---
 
 ## Current increment (2026-12-10): a NOT YET acceptance re-queues its next step (finding N)

@@ -86,4 +86,4 @@ review_evidence:
 
 ## Progress check (2026-12-10, later)
 
-- The lab delivery commit itself fails its suite (recorded above), so its verification debt cannot be retired by a pass. The merged result is verified on the PR head (see the earlier entry). Retiring this debt is a supersession through the existing route, which its code reserves to the owner's evidenced decision; it is left open and the card stays parked as awaiting verification, which no longer triggers re-implementation (finding R).
+- The lab delivery commit itself fails its suite (recorded above), so its verification debt cannot be retired by a pass. The PR head 2e20fdb9 is verified (see the earlier entry). Retiring this debt is a supersession through the existing route, which its code reserves to the owner's evidenced decision; it is left open and the card stays parked as awaiting verification, which no longer triggers re-implementation (finding R).
