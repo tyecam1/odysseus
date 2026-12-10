@@ -260,7 +260,7 @@ health could not be confirmed. [GitHub comparison](https://github.com/tyecam1/od
   lease and recent provider outcomes, with read-only launcher health probes.
   It recommended deterministic checks on the lab, admitted standard `glm`
   for advisory work, and returned `provider_unqualified` for `glm-flash`.
-  The outstanding Codex launch prevented another Codex dispatch. The last
+  Preflight ruled out a second Codex dispatch under the recorded lease. The last
   Claude outcome was `auth_failed` with an expired cooldown, and the last
   shared GLM outcome was `ok`. Subscription capacity and reset times remain
   unknown for all three providers.
