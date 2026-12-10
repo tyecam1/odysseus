@@ -87,3 +87,8 @@ review_evidence:
 ## Progress check (2026-12-10, later)
 
 - A repeat dispatch (execution 72e313d7) followed the morning's card edit; finding R (#389, deployed) now keeps an unverified write from being re-implemented after its card is edited. The repeat made no change. Its verification is recorded above; acceptance stays owed as stated in the earlier progress check.
+
+## Progress check (2026-12-10, Opus acceptance decision: NOT YET)
+
+- Suite green and #350's follow-up done; the #349 and #351 follow-ups are the next dispatches of their ready owning cards and have not run; no live residual judgement has happened yet (every live event PARKs).
+- Smallest next step: a writer step after the Codex reset (2026-12-14): dispatch those two cards through the normal run loop. The live judgement item also needs the lab Claude lane re-authenticated (owner) and enablement condition N8.

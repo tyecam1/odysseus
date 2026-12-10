@@ -87,3 +87,9 @@ review_evidence:
 ## Progress check (2026-12-10, later)
 
 - The lab delivery commit itself fails its suite (recorded above), so its verification debt cannot be retired by a pass. The PR head 2e20fdb9 is verified (see the earlier entry). Retiring this debt is a supersession through the existing route, which its code reserves to the owner's evidenced decision; it is left open and the card stays parked as awaiting verification, which no longer triggers re-implementation (finding R).
+
+## Progress check (2026-12-10, Opus acceptance decision: NOT YET)
+
+- Live evidence so far: run 9736d472 (scope odysseus, misumi, obsidian-phd) recorded an activation batch and a periodic sweep at 2026-12-10T23:16-23:20Z with 34 real PR events (obsidian-phd 26 OWNER_TAP, odysseus 7 PARK, misumi 1 OWNER_TAP); the PR ledger lists obsidian-phd pulls with 3 embedded card ids and 0 duplicates. The sweep has no `last_success_at` yet.
+- Smallest next step (controller, no code): read a second `sweep:periodic-*` batch at or after its `next_due_at` and the owner queue listing; record counts and PR numbers only.
+- The open verification debt on lab commit 15a4325f (delivery failed its suite; fixed by aa31b6fe; merged tree verified) is to be superseded through the existing supersession route (an Opus decision under AGENTS.md Decision authority), once only that debt remains or at this card's acceptance.

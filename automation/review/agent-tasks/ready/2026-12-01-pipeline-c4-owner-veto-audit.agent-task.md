@@ -84,3 +84,8 @@ review_evidence:
 - Nothing goes live before the C4 enablement conditions N1-N7.
 - Enablement list amended (Opus 1210): N1 removes C4's standing grant; N2 covers C3's sweep scheduler and C4's post-read fence; N4 makes the publisher re-read the S0 veto at action, and only then does the digest advertise S0; new N7: the audit resolves receipt ids against their source records.
 - At next touch: require `action` in `is_dry_run_batch`; limit `_merge_history` to runs with a live batch.
+
+## Progress check (2026-12-10, Opus acceptance decision: NOT YET)
+
+- Enablement list amended (Opus acceptance decision 2026-12-10): new N8: the runtime writes the evaluator's inputs onto cards (`linked_pr`, `protected_gate_scan`, the suite's `suite_run_id`/`completed_at`, the review's `commit_sha`/`review_verdict_id`/`completed_at`), and delivery-to-PR association tolerates tree-identical republication. Until then live mode only PARKs.
+- Veto not yet exercised live (`suspended: false`, no S0 reply); the audit is green with zero merges. Smallest next step: the owner replies `stop S0` from the phone, and the controller confirms the decline record and `merge_control.suspended: true` in the next batch. The suspension stays until the owner revokes it, which must happen before enablement. Final step at the first live merge: `merge_audit --require-merges` passes.
