@@ -8,8 +8,9 @@ priority: high
 task_type: design-and-staged-implementation
 created_by: operator-directed-claude-code
 created_at: 2026-11-26T01:30:00+00:00
-executor: claude_subscription
-execution_mode: staged-design-then-opt-in-implementation
+updated_at: 2026-12-10
+executor: codex
+execution_mode: single-delivery
 architecture: single-plus-verifier
 architecture_rationale: "One implementing worker with deterministic tests, then independent cross-family review."
 single_agent_baseline: "One qualified worker implements and tests against live repository evidence."
@@ -27,12 +28,14 @@ source_traceability_required: true
 repo: tyecam1/odysseus
 branch: ""
 allowed_paths:
-  - src/**
-  - routes/**
-  - companion/**
-  - tests/**
-  - docs/**
-  - automation/review/**
+  - src/lazy_usage_runtime.py
+  - src/estate_router.py
+  - src/estate_write_lane.py
+  - core/database.py
+  - tests/test_lazy_usage_runtime.py
+  - tests/test_estate_execution_runtime.py
+  - tests/test_estate_router.py
+  - docs/runtime-work-packages/2026-11-26-liveness-and-admission.md
 denied_paths:
   - "**/.env"
   - "**/secrets/**"
@@ -52,7 +55,60 @@ review_evidence:
   - verdict: approve
     reviewer_provider: claude-opus-5-5
     ref: "cross-family design review 2026-11-26, APPROVE_WITH_CONDITIONS; conditions recorded in docs/runtime-work-packages/2026-11-26-liveness-and-admission.md and below"
+  - ref: "sol-lab-14d2e190-20261210"
+    reviewer_provider: "gpt-6.2-sol"
+    commit_sha: "14d2e1901b88f90852d5e0492b57373f149097e5"
+    execution_id: "19fc4b65-c6a4-49bb-b0b1-264c5a1863a6"
+    verdict: "CHANGES_REQUIRED"
+    summary: "Sol review on 2026-12-10 of the lab delivery commit itself (design documents only, two files): stays design-only. Three P1 on the design as written: its dedicated-runner and cgroup text predates review condition 5 (setsid with boot_id/PID/start-time settlement); the ownership path also applies with the switch off, so switch-off checks must cover it; the absolute activation deadline sent to a remote worker needs a defined clock basis (plan steps 2-3, not this increment). One P2 on evidence labelling. The current increment below carries the first two into its done-when."
+  - ref: "opus-acceptance-20261207"
+    reviewer_provider: "claude-opus-5-5"
+    commit_sha: "14d2e1901b88f90852d5e0492b57373f149097e5"
+    execution_id: "19fc4b65-c6a4-49bb-b0b1-264c5a1863a6"
+    verdict: "NOT_YET"
+    summary: "Opus acceptance decision of 2026-12-07 on this delivery (reported in PR #372, recorded as the progress check below): NOT YET; its smallest next step was plan steps 2-4 and 6, staged as review condition 5 says."
+acceptance_decision:
+  outcome: "not_yet"
+  execution_id: "19fc4b65-c6a4-49bb-b0b1-264c5a1863a6"
+  commit_sha: "14d2e1901b88f90852d5e0492b57373f149097e5"
+  review_ref: "sol-lab-14d2e190-20261210"
+  judge_ref: "opus-acceptance-20261207"
+  next_step: "Implement plan step 4 only (explicit advisory ownership and its fault tests), staged as review condition 5 says: Linux lab only, default behaviour of synchronous results unchanged, no liveness switch or bounds work. (1) Add one nullable additive ownership field to the execution row (sqlite and postgres migration helpers) holding host label, a stable machine identity, boot id, backend pid, process start ticks and process group id; leave worker_handle_json NULL. (2) Write an explicit ownership-pending marker in the same transaction that creates the row, so a NULL field means a legacy row and a pending marker means the crash window, then publish the backend identity durably before the backend does provider work, and test a crash between launch and recording. (3) Settle an advisory row by conditional update in finally only after the backend process group is proven empty, even while the shared control-plane PID is alive; otherwise leave it unresolved with a reason. (4) Extend the legacy reconciler so a restarted control plane verifies the recorded identity and that the former controller no longer owns the call, when a verified group-scoped binding that survives group-id reuse exists (for example a handle that targets the verified group, not only its leader), signals only through it, waits until the group is empty and only then records an interrupted run with unknown usage; if the group already exited before terminal persistence it records the interruption without signalling; if no such binding exists it never signals by numeric id and leaves the row unresolved unless the group's exit is proven, in which case it settles without signalling; a changed boot id settles without signalling only when the reconciler proves it is on the same machine (host label and machine identity both match the record); a different machine, ambiguous identity or an unavailable proof leaves the row unresolved and never signals; a pending marker stays unresolved; rows with a NULL field behave exactly as today. (5) Fault tests: once ownership is recorded and the backend's process group is proven empty, a killed backend leaves no running row, and the row stays unresolved when emptiness cannot be proven (a backend killed before ownership is recorded also leaves its pending row unresolved, and the test asserts that no provider call started before ownership was durable); replay of the same execution id is refused; control-plane restart mid-run; the legacy-row and synchronous-result regressions. (6) Append the findings, fault-test output and actual model to the result document without rewriting the approved design, then run focused tests and the full lab suite once."
+  next_step_paths:
+    - "src/lazy_usage_runtime.py"
+    - "src/estate_router.py"
+    - "src/estate_write_lane.py"
+    - "core/database.py"
+    - "tests/test_lazy_usage_runtime.py"
+    - "tests/test_estate_execution_runtime.py"
+    - "tests/test_estate_router.py"
+    - "docs/runtime-work-packages/2026-11-26-liveness-and-admission.md"
 ---
+
+## Current increment (2026-12-10): explicit advisory ownership with its fault tests (plan step 4)
+
+Source: the 2026-12-07 Opus NOT YET (PR #372) and a Sol (gpt-6.2-sol) consultation of 2026-12-10, applied by the controller. This increment supersedes the plan, the "Done when" list and the closing line "Start at plan step 2" below for this dispatch; they are kept as history. Public provenance for the design is PR #323; the delivery commit named in `acceptance_decision` is a lab commit, not a public one.
+
+**Why this step first.** The parallel-dispatch card (`2026-11-21-lazyusage-parallel-window-aware-dispatch`) keeps concurrency above one off until this card's advisory-ownership fault tests pass. The design applies ownership to newly admitted activation advisory rows at the legacy timeout too, so this step does not need the liveness switch, the bounds function or the inactivity timer (plan steps 2-3).
+
+**Goal.** A read-only (advisory) activation row is settled only after its backend process group is proven gone, and a restarted control plane can settle or clean up an orphaned row from recorded evidence instead of the shared control-plane PID.
+
+**Steps.**
+1. Row: add one nullable, additive ownership field to `estate_executions` (both the sqlite and the postgres migration helpers). It holds the host label, a stable machine identity, boot id, backend PID, process start ticks and process group id. A row is created with an explicit ownership-pending marker in the same transaction, so a NULL field means a legacy row and a pending marker means the launch crash window. Leave `worker_handle_json` NULL (a non-NULL handle routes the row to stage-6 worker observation) and leave `worker_attestation_json` as it is.
+2. Launch: the advisory launch in `src/estate_router.py` already runs in its own session. Make the backend identity durable before the backend does provider work, and test a crash between launch and recording: the pending row stays unresolved and is never settled as gone, while NULL legacy rows keep the old reconciliation (the test asserts both outcomes).
+3. Settlement: after the dispatch returns or raises, settle the row by conditional update (only if it is still `running`) once the process group is proven empty, even while the shared control-plane PID is alive. If that cannot be proven, leave the row unresolved with an explicit reason. Never signal a bare PID.
+4. Reconciliation (`src/estate_write_lane.py`; the legacy-row reconciler is extended to read the new ownership record, and rows with a NULL field keep today's behaviour): after a control-plane restart, verify the recorded identity (host, boot id, PID and start ticks) and that the former controller no longer owns the call; then signal only through a binding to the verified group that survives group-id reuse (for example a handle that targets the verified group, not only its leader); if no such binding exists, never signal by numeric id and leave the row unresolved unless the group's exit is proven, in which case settle without signalling. Wait until the group is empty and only then record an interrupted run with unknown usage. If the group has already exited (same boot, before terminal persistence), record the interruption without signalling. A changed boot id settles without signalling, but only when the reconciler proves it is on the same machine (the host label and the machine identity both match the record); a reconciler on another machine, or one that cannot prove it, never settles or signals. Ambiguous identity never signals. A pending marker stays unresolved. A row with a NULL field behaves exactly as it does today.
+5. Scope: Linux lab only. On any other host no ownership record is created and behaviour is unchanged; that is the only host gate, and the reconciliation safeguards above apply wherever an ownership record is read. No dedicated runner, cgroup or new principal binding (review condition 5); add a cgroup only if a test shows descendants escaping the process group.
+6. Result document: append a stage-1 section with the findings, the fault-test output and the actual model from Codex's `model:` line. Keep the approved design text as it is.
+
+**Done when.**
+- Fault tests pass: once ownership is recorded, a killed backend leaves no `running` row after its process group is proven empty, including after an exception before terminal persistence and while the shared control-plane PID is alive; the settlement is a conditional update. A backend killed before ownership is recorded leaves its pending row unresolved, and no provider call started before ownership was durable.
+- Replay of the same execution id is refused after an interruption, with no second provider launch.
+- A control-plane restart in the middle of a run (not only a killed backend) is reconciled from the recorded identity: same boot, verified group cleaned and recorded as interrupted with unknown usage once it is empty; a group that already exited is recorded without a signal; a reused group id never permits a signal, and a surviving group without a verified group-scoped signal binding receives no signal; in both cases the row settles only on proof of the original group's exit and otherwise stays unresolved; changed boot id on the same machine settled without a signal; a reconciler on another host, or ambiguous identity, leaves the row unresolved and never signals.
+- Switch-off regression: rows created before the new field, and synchronous advisory results on success and failure, keep their current behaviour and result shape; the legacy 180 s timeout is unchanged. The fault tests above run against a newly admitted advisory row at that legacy timeout. This is the review's second finding.
+- Focused tests pass, then one full lab suite run is green. The result document records the actual model.
+
+**Stops.** The long-read, silent-hang and bounds-agreement fault tests (plan step 3 and the Verification section below) are deferred to plan steps 2-3 for this dispatch. No liveness switch, bounds derivation, inactivity timer, HTTP submit or polling, idempotency key or activation-deadline propagation (plan steps 2-3; the Sol finding about the deadline's clock basis belongs there). No concurrency or admission change. No approval or delegation code. Never kill a process whose identity is not proven. Keep hostnames, boot ids, PIDs, usernames and absolute paths out of the repository text; the tests use synthetic values.
 
 ## Plan (written 2026-11-26 by the controller; step 0 is to verify it against HEAD)
 **Goal in one line.** Replace the fixed read-only deadline with an inactivity timeout plus a ceiling that every layer agrees on, and settle advisory rows safely; admission control stays with the parallel-dispatch card.
@@ -65,7 +121,7 @@ review_evidence:
 4. Advisory rows: make ownership explicit. Settle a row only once the backend PID is proven gone, including after exceptions before terminal persistence, and keep the replay fence. Fault tests: a killed worker leaves no `running` row; replay is still refused.
 5. Admission control (leases, per-host memory/GPU admission, provider pacing, failure backoff): write a design note under automation/review/ for the 2026-11-21 card; no implementation here.
 6. Write docs/runtime-work-packages/2026-11-26-liveness-and-admission.md (findings, design, fault-test output, actual model). Run full pytest and stop with the switch off.
-**Done when:**
+**Done when (original plan; this dispatch uses the current increment's done-when above):**
 - The card's four fault tests and the switch-off regression test pass.
 - No admission-control code duplicates the 2026-11-21 card.
 - Full suite green.
@@ -87,7 +143,7 @@ review_evidence:
 7. Anchor the transport bound: the transport timeout is the remaining W measured from durable admission, plus 15 s. Keep the submit request short (30 s or less); H need not appear in the CLI formula.
 8. Make the status claims evidence-backed: commit the bound-arithmetic script and its values or drop the claim; cite the file and function of the claim-or-abort and quiescence primitives or mark them unverified; record the author's actual model from Codex's `model:` line; reconcile the card showing `ready` while a lease and execution exist for it.
 
-Start at plan step 2, staged smaller as condition 5 says, behind the default-off switch.
+Start at plan step 2, staged smaller as condition 5 says, behind the default-off switch. (Historical: the current increment above takes plan step 4 first.)
 ---
 
 # Liveness timeouts and admission control
@@ -115,8 +171,12 @@ Fault tests: a long read that keeps producing output completes; a silent hang is
 - Never touch owner approval, delegation or card-approval code paths except where this card names them, and never widen what a model may approve.
 - Record the actual model used in every verification record.
 
-## Progress check (2026-12-07, Opus acceptance decision: NOT YET)
+## Progress check (2026-12-07, historical: Opus acceptance decision NOT YET)
 
 - Delivered so far: PR #323 merge 5498873c76c9932664c7ce18a5b006cfe3880c0e: design and handoff (plan step 1, step 5 note); Opus APPROVE_WITH_CONDITIONS.
 - Unmet done-when criteria: the four fault tests and the switch-off regression test pass; full suite green. No implementation exists yet.
-- Smallest next step (this is what the next dispatch of this card does): plan steps 2-4 and 6, staged as review condition 5 says (Codex only, Linux lab only, setsid with boot_id/PID/start-time settlement, switch off by default), with the four fault tests, the switch-off regression test, the control-plane restart test (condition 6) and a full lab suite.
+- Smallest next step as decided then (superseded for dispatch: the current increment above sequences step 4 first and is what the next dispatch does): plan steps 2-4 and 6, staged as review condition 5 says (Codex only, Linux lab only, setsid with boot_id/PID/start-time settlement, switch off by default), with the four fault tests, the switch-off regression test, the control-plane restart test (condition 6) and a full lab suite.
+
+## Progress check (2026-12-10): structured NOT YET decision
+
+- The 2026-12-07 Opus NOT YET is recorded as `acceptance_decision` (finding N; legacy ledger binding, finding S: the ledger entry has no delivery sha, so the unique owner_acceptance debt's commit is the bound commit). Sol reviewed the lab delivery commit itself on 2026-12-10 and asked for changes to the design text, carried into the increment's done-when. The controller (not the Opus decision) sequences plan step 4 first, because the parallel-dispatch card's steps 4-5 wait on its fault tests. The 2026-12-07 decision concerned this card's only owner_acceptance debt, execution 19fc4b65 at the delivery commit named above. The next dispatch implements only the recorded next step, inside `next_step_paths`; plan steps 2, 3 and the remaining part of step 6 follow after it is accepted.
