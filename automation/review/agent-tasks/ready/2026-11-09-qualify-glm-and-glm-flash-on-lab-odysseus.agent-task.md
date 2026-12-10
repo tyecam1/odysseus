@@ -105,7 +105,7 @@ acceptance_decision:
     - "config/models.yaml"
     - "config/estate.yaml"
     - "config/routing.yaml"
-    - "automation/review/2026-12-10-glm-flash-canary-evidence.md"
+    - "docs/runtime-work-packages/2026-11-09-lab-glm-glm-flash-execution.md"
 ---
 
 ## Plan (drafted 2026-11-26 by GLM-5.3, same-family GLM and not a verdict; step 0 is to verify it against HEAD)
