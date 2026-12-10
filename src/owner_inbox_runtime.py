@@ -14,7 +14,8 @@ import time
 from datetime import timedelta
 
 from scripts.agentic_context import owner_gate_tier
-from src import merge_control, owner_inbox as inbox
+from src import fix_rounds, merge_control
+from src import owner_inbox as inbox
 from src import owner_ledger as ledger
 
 log = logging.getLogger(__name__)
@@ -125,6 +126,14 @@ def _frontier():
     return rt.refresh_frontier(list(portfolio.LAYOUT))
 
 
+def _fix_round_notices(db, owner):
+    for row, data in fix_rounds.records(db, owner, "owner_tap"):
+        yield {"kind": "fix_round_limit", "task_ref": fix_rounds.card_ref(data["repo_id"], row.id),
+               "task_id": row.id, "scope": fix_rounds._hash(data["head_sha"], data["review_verdict_id"]),
+               "priority": "high", "opened_at": data["opened_at"],
+               "title": f"{data['repo_id']} PR #{data['pull_request']} reached its fix-round limit"}
+
+
 def _scan(owner: str):
     """(phone candidates, advisor targets), cached for GATHER_CACHE_SECONDS. A candidate is an owner-class decision; an
     advisor target is a floor-eligible approval nobody has decided yet while the owner's delegation is in force."""
@@ -136,6 +145,7 @@ def _scan(owner: str):
     db = SessionLocal()
     try:
         owed = rt.all_owed_reviews(db, owner)
+        notices = list(_fix_round_notices(db, owner))
         approved, held, escalated = (ledger.approved_scopes(db, owner), ledger.held_scopes(db, owner),
                                      ledger.escalated_scopes(db, owner) | ledger.revoked_scopes(db, owner))
         delegated = DELEGATION_KEY in approved and _advisor_on()
@@ -144,7 +154,7 @@ def _scan(owner: str):
     finally:
         db.close()
     frontier = _frontier()
-    out, targets, floor_waiting = [], [], 0
+    out, targets, floor_waiting = notices, [], 0
     for debt in owed:
         if debt.get("gate") != "owner_approval" or not isinstance(debt.get("task_ref"), str) or ":" not in debt["task_ref"]:
             continue
@@ -319,7 +329,7 @@ def parse(text: str, open_items: list, echo):
 
 def apply_factory(owner: str):
     def apply(do: dict, items: dict, digest: str):
-        from core.database import LazyUsageRun, SessionLocal
+        from core.database import LazyUsageRun, RoutingDecision, SessionLocal
         from src import lazy_usage_runtime as rt
         db = SessionLocal()
         try:
@@ -343,6 +353,18 @@ def apply_factory(owner: str):
             item = items.get(do.get("item"))
             if item is None or item.get("state") != "open":
                 return "That is no longer waiting.", "stale"
+            if item["kind"] == "fix_round_limit":
+                notice = next((candidate for candidate in _fix_round_notices(db, owner)
+                               if all(candidate[key] == item.get(key) for key in ("task_id", "task_ref", "scope"))), None)
+                if notice is None:
+                    return "That notice is no longer waiting.", "stale"
+                if op != "decline":
+                    return "The fix-round limit still applies. Reply no to dismiss the notice.", "ignored"
+                row = db.get(RoutingDecision, notice["task_id"])
+                row.status = "owner_tap_acknowledged"
+                db.commit()
+                _cache["value"] = None
+                return "Notice dismissed. The fix-round limit still applies.", "done"
             kinds = {"approve": "approval", "decline": "decline", "defer": "defer"}
             if op not in kinds or (op == "approve" and do.get("confirmed") is not True):
                 return None, "error"                      # an approval is only ever written from a confirmed echo
@@ -411,7 +433,6 @@ def digest_facts_factory(owner: str):
             recent = db.query(LazyUsageRun.checkpoint).filter(LazyUsageRun.created_by == owner,
                                                               LazyUsageRun.updated_at >= week)
             return {"owner_load": load, "advisor_decided": decided, "acceptances": acceptances, "run": line,
-                    "merges_suspended": merge_control.suspended(db, owner),
                     "weekly_development": development.weekly_items((cp for (cp,) in recent), week)}
         finally:
             db.close()

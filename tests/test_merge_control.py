@@ -57,6 +57,8 @@ def test_phone_veto_is_prospective_and_owner_scoped(db, reply):
 def test_observer_fences_the_next_plan_even_if_state_changes_during_github_reads(
         db, evidence, home, monkeypatch, change, action, reason):
     grant = standing_grant(db)
+    # Only the asserted sweep may be pending: keep C2's activation evaluation out of the queue.
+    monkeypatch.setattr(runtime.fix_rounds, "REPOS", frozenset())
     run_id = activate(db)
     for record in evidence["verification_evidence"] + evidence["review_evidence"]:
         record["completed_at"] = datetime.now(timezone.utc).isoformat()
@@ -161,3 +163,18 @@ def test_audit_rechecks_exact_head_receipts_and_preserves_history():
     assert merge_audit.verify([ledger], source=source)["errors"] == {"github_citation_comment_mismatch": 1}
     merge["head"]["sha"] = BASE
     assert merge_audit.verify([ledger], source=source)["errors"] == {"github_merge_mismatch": 1}
+
+
+def test_a_missing_grant_fences_merges_without_rewriting_the_evaluated_policy(db, monkeypatch):
+    run_id = activate(db)
+    seen = []
+
+    def evaluate(scope, cards, policy, **kwargs):
+        seen.append(policy["repositories"]["odysseus"]["policy"])
+        return {"mode": "dry-run", "at": datetime.now(timezone.utc).isoformat(), "events": []}
+
+    monkeypatch.setattr(runtime, "_merge_cards", lambda *args: {})
+    monkeypatch.setattr(stage, "evaluate_batch", evaluate)
+    runtime.request_merge_sweep(db, run_id, OWNER, "no-grant")
+    runtime._observe_merge_evaluation(db)
+    assert seen == ["autonomous"]

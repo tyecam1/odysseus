@@ -63,6 +63,15 @@ def setup_lazy_usage_routes():
             return runtime.run_dict(run) if run else {"state": None, "counters": {}, "budgets": {},
                                                      "checkpoint": {}, "owed_reviews": []}
 
+    @router.get("/queue")
+    def queue(request: Request):
+        owner = _scope_owner(request, {"estate:read", "estate:execute"})
+        with get_db_session() as db:
+            run = db.query(LazyUsageRun).filter_by(created_by=owner).order_by(LazyUsageRun.created_at.desc()).first()
+            if run is not None:
+                db.expunge(run)
+        return runtime.queue_listing(run)
+
     @router.get("/decisions")
     def decisions(request: Request):
         """The owner decisions currently pending (ranked cards), read-only; no webhook or secret is returned."""

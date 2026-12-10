@@ -46,14 +46,6 @@ def granted_repos(db, owner, policy):
     return granted
 
 
-def effective_policy(policy, grants):
-    return {**policy, "repositories": {
-        repo_id: {**row, "policy": "owner-tap"}
-        if row.get("policy") == "autonomous" and repo_id not in grants else row
-        for repo_id, row in policy["repositories"].items()
-    }}
-
-
 def fence_batch(batch, *, grants, veto, audit):
     """Apply the last owner and audit check before retaining a publisher plan."""
     events = []

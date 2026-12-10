@@ -92,6 +92,13 @@ def _event(repo_id, pr, outcome, *, task_ref=None):
     return event
 
 
+def park_superseded(event, pr):
+    event.pop("publisher_plan", None)
+    event.update(evaluator.decision("PARK", "superseded_closure_requires_authority"),
+                 sweep_classification="superseded",
+                 landed_content={"head_sha": pr["head_sha"], "base_sha": pr["base_sha"]})
+
+
 def _matches_pull(card, pr, repository, unique_head):
     claims = [card[key] for key in ("linked_pr", "pull_request_url") if card.get(key)]
     if claims:
@@ -101,16 +108,19 @@ def _matches_pull(card, pr, repository, unique_head):
     return unique_head and bool(card.get("delivery_sha")) and card["delivery_sha"] == pr["head_sha"]
 
 
-def evaluate_batch(repo_scope, cards, policy, *, family, source=_get):
+def evaluate_batch(repo_scope, cards, policy, *, family, source=None, inventory=None, visibility_ledger=None,
+                   convert_fix=None):
     """Evaluate every observed open PR and account for every unmatched delivery.
 
     `cards` comes from owner checkouts and durable write finalization. It is
     keyed by logical repository and task reference. Missing or ambiguous
     associations never turn a PR's own claims into independent evidence.
     """
+    if source is None:
+        source = _get
     deadline = monotonic() + READ_BUDGET_SECONDS
     now = datetime.now(timezone.utc)
-    events = []
+    events, fixes = [], []
     for repo_id in repo_scope:
         row = (policy.get("repositories") or {}).get(repo_id) or {}
         repo_cards = cards.get(repo_id, {})
@@ -120,7 +130,12 @@ def evaluate_batch(repo_scope, cards, policy, *, family, source=_get):
             pulls = []
         else:
             try:
-                pulls = source(f"repos/{row['github']}/pulls?state=open&per_page=100", deadline, pages=True)
+                if inventory is None:
+                    pulls = source(f"repos/{row['github']}/pulls?state=open&per_page=100", deadline, pages=True)
+                else:
+                    pulls = inventory[repo_id]
+                    if isinstance(pulls, ObservationError):
+                        raise pulls
             except ObservationError as exc:
                 events.append(_event(repo_id, {}, evaluator.decision("PARK", str(exc))))
                 pulls = []
@@ -141,19 +156,34 @@ def evaluate_batch(repo_scope, cards, policy, *, family, source=_get):
                             if _matches_pull(card, pr, row["github"], unique_head)]
             matched.update(ref for ref, _ in associations)
             ref, card = associations[0] if len(associations) == 1 else (None, {})
-            outcome = evaluator.evaluate(repo_id, pr, card, policy, now=now, family=family)
+            outcome = evaluator.evaluate(repo_id, pr, card, policy, now=now, family=family,
+                                         residual_hook=convert_fix is not None)
             if len(associations) > 1 and outcome["action"] != "OWNER_TAP":
                 outcome = evaluator.decision("PARK", "ambiguous_owner_card_association")
             elif (type(pr["number"]) is int and pr["number"] > 0 and
                   (outcome["reason"] == "diff_scope_unverified" or
+                   convert_fix is not None and outcome["action"] == "FIX" or
                    row.get("owner_paths") and outcome["action"] == "PARK" and
                    outcome["reason"] != "protected_gate_hit")):
                 try:
                     pr = _observe_files(pr, f"repos/{row['github']}/pulls/{pr['number']}", deadline, source)
-                    outcome = evaluator.evaluate(repo_id, pr, card, policy, now=now, family=family)
+                    outcome = evaluator.evaluate(repo_id, pr, card, policy, now=now, family=family,
+                                                 residual_hook=convert_fix is not None)
                 except ObservationError as exc:
-                    outcome = evaluator.decision("PARK", str(exc))
-            events.append(_event(repo_id, pr, outcome, task_ref=ref))
+                    citations = {key: outcome[key] for key in ("suite_run_id", "review_verdict_id") if key in outcome}
+                    outcome = evaluator.decision("PARK", str(exc), **citations)
+            previous = ((visibility_ledger or {}).get(repo_id, {}).get("pulls") or {}).get(str(pr["number"]), {})
+            superseded = (outcome["action"] in {"MERGE", "FIX"} and previous.get("classification") == "superseded"
+                          and previous.get("head_sha") == pr["head_sha"] and previous.get("base_sha") == pr["base_sha"])
+            if outcome["action"] == "FIX" and convert_fix is not None and not superseded:
+                current = evaluator.current_review(card, pr["head_sha"], now)
+                merge_eligibility = evaluator.evaluate(repo_id, pr, card, policy, now=now, family=family, residual_hook=True,
+                                                       redundant_review_id=outcome["review_verdict_id"])
+                fixes.append((len(events), repo_id, pr, ref, card, current, outcome, merge_eligibility))
+            event = _event(repo_id, pr, outcome, task_ref=ref)
+            if superseded:
+                park_superseded(event, pr)
+            events.append(event)
         for ref, card in repo_cards.items():
             if ref not in matched and card.get("delivery_sha") and card.get("current_delivery"):
                 outcome = evaluator.evaluate(repo_id, {}, card, policy, now=now, family=family)
@@ -161,6 +191,9 @@ def evaluate_batch(repo_scope, cards, policy, *, family, source=_get):
                     outcome = evaluator.decision("PARK", "delivery_open_pr_unverified")
                 events.append(_event(repo_id, {"head_sha": card["delivery_sha"]},
                                      outcome, task_ref=ref))
+    for index, repo_id, pr, ref, card, review, outcome, merge_eligibility in fixes:
+        converted = convert_fix(repo_id, pr, ref, card, review, outcome, merge_eligibility)
+        events[index] = _event(repo_id, pr, converted, task_ref=ref)
     return {"mode": "dry-run", "at": now.isoformat(), "events": events}
 
 
