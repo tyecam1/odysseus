@@ -91,7 +91,7 @@ hosts:
     worker:
       enabled: true
       transport: local
-      qualified_executors: [deterministic, local, codex, codex-write, glm, claude]
+      qualified_executors: [deterministic, local, codex, codex-write, glm, glm-flash, claude]
       # `claude-sonnet` additionally requires exact 5.5 and unattended
       # permission/billing evidence for the opted-in coordinator route.
       # Tools a card may require (`requires_web`, `requires_mcp`, `requires_zotero`); /lazyUsage
