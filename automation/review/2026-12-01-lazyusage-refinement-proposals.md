@@ -90,8 +90,7 @@ becomes a card or a change through the normal chain.
 
 ## H. Code: read-only advisory dispatches time out at a fixed 180 s on large cards **[controller]**
 
-Two large PhD reconnaissance cards (daily human sign-off; J1 Christmas reactivation) fail on
-every activation with `codex exec timed out after 180.0s` (executions `2faa569b`, `1978c3a5`;
+Two large PhD reconnaissance cards (daily human sign-off; J1 Christmas reactivation) failed in each activation cited here with `codex exec timed out after 180.0s` (executions `2faa569b`, `1978c3a5`;
 provider healthy). Each failure is charged as a no-delivery turn, and the one-hour failure
 backoff lets the same cards fail again in the next activation: runs `8b99277e` and `da665a46`
 ended on `max_no_delivery_turns` while other work was eligible. Run `ea4e5a50` on 9 December added two more cards with the same timeout (executions `e403da6c`, `0ec460ba`): four cards now fail this way.
@@ -103,7 +102,7 @@ longer after consecutive timeouts of the same kind.
 ## I. Code: the advisor checkpoint spends a paid call while the Claude lane is failing **[controller]**
 
 Runs `4f383e19` and `c864c1da` reached their tranche, made the advisor call and recorded
-`advisor_failed_auth_failed`: one paid call per tranche with no verdict, while the lab Claude
+`advisor_failed_auth_failed`: one paid call charged to the run budget per tranche with no verdict (the runtime charges before calling; provider billing for the failed authentication is not shown), while the lab Claude
 lane was `auth_failed`. (Before #376, checkpoints were also skipped entirely whenever a
 recovered lease left a stale `lease_release_debt`.)
 Effect: no paid call is spent on an advisor that cannot answer; the reason is recorded instead.
@@ -113,13 +112,12 @@ and skip with a recorded reason when the lane is `auth_failed`.
 ## J. Policy: the controller's reviews and the lab writer share one Codex 5-hour window **[controller]**
 
 On 7 December, controller-side Sol reviews took the account's 5-hour window to 100%. The lab
-write `5656d761` then failed with `quota_exhausted` mid-write and left a dirty worktree; the
+write `5656d761` then failed with `quota_exhausted` during its full-suite step, its deliverables written but uncommitted (see K); the
 recovery debt blocked the advisor for the rest of that run.
-Effect: a write is never started without room to finish it, and controller reviews leave room
+Effect: fewer writes start without room to finish (the estimate is conservative, not a guarantee), and controller reviews leave room
 for the lab.
 Sketch: write admission requires headroom for a whole write by the conservative token
-estimate, not only "window not nearly spent"; the controller caps its own review runs (it now
-stops at 60% of the window while a lab run is active). Record both in the routing contract.
+estimate, not only "window not nearly spent"; the controller caps its own review runs (proposed: stop at 60% of the window while a lab run is active). Record both in the routing contract.
 
 ## K. Code: a write that times out after writing its deliverables leaves them uncommitted **[controller]**
 
