@@ -210,9 +210,9 @@ Treat a work item as occupying a WIP slot from the **first admitted substantive 
 - Unmet done-when criteria: all WIP and concurrency tests pass; status reports the WIP count and denial reasons.
 - Smallest next step (this is what the next dispatch of this card does): plan steps 2, 3 and 6 with the cap off (WIP reservation on LazyUsageRun.created_by plus repo_id/task_id, a durable parked state, a status field). Steps 4-5 wait for the liveness card's advisory-ownership fault tests.
 
-## Progress check (2026-12-10): structured NOT YET decision
+## Progress check (2026-12-10, historical): the pilot decision, now spent
 
-- The 2026-12-07 Opus NOT YET is recorded as `acceptance_decision` (finding N, #388; legacy ledger binding, finding S). Sol reviewed the lab delivery commit itself on 2026-12-10, citing the same next step. The next dispatch implements only that step, inside `next_step_paths`.
+- The 2026-12-07 Opus NOT YET is recorded as `acceptance_decision` (finding N, #388; legacy ledger binding, finding S). Sol reviewed the lab delivery commit itself on 2026-12-10, citing the same next step. That dispatch (execution f6736fce) implemented only that step; the `acceptance_decision` now on this card, recorded after #395, supersedes it.
 
 ## Progress check (2026-12-10, after #395)
 
