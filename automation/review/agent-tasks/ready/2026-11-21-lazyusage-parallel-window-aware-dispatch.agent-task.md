@@ -67,7 +67,8 @@ verification_evidence:
 review_evidence:
   - verdict: approve
     reviewer_provider: claude-opus-5-5
-    ref: "cross-family review 2026-11-26, APPROVE_WITH_CONDITIONS; conditions recorded in docs/runtime-work-packages/2026-11-21-lazyusage-parallel-window-aware-acceptance.md and below"  - ref: "sol-lab-ddb8226c-20261210"
+    ref: "cross-family review 2026-11-26, APPROVE_WITH_CONDITIONS; conditions recorded in docs/runtime-work-packages/2026-11-21-lazyusage-parallel-window-aware-acceptance.md and below"
+  - ref: "sol-lab-ddb8226c-20261210"
     reviewer_provider: "gpt-6.2-sol"
     commit_sha: "ddb8226ca83fdeab64388faaa0dc9c20e1439105"
     execution_id: "7609c0a7-cacd-4e63-b480-a56a220bc095"
