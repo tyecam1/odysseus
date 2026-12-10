@@ -555,7 +555,8 @@ def _acceptance_increment(run, task_ref, meta):
         # its own acceptance debt carries, and only one unambiguous commit for this execution counts.
         commits = {d.get("commit_sha") for d in run.checkpoint.get("owed_reviews", [])
                    if _task_key(d.get("task_ref") or "?:?") == _task_key(task_ref)
-                   and d.get("acceptance_after_verification") is True and d.get("execution_id") == execution_id}
+                   and _debt_gate(d) == "owner_acceptance" and d.get("acceptance_after_verification") is True
+                   and d.get("execution_id") == execution_id}
         delivered = commits.pop() if len(commits) == 1 else None
     if (not merge_evaluator._text(execution_id) or execution_id != delivery.get("execution_id")
             or not merge_evaluator._sha(sha) or sha != delivered):

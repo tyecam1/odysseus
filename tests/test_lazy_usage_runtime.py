@@ -372,29 +372,39 @@ def _forget_delivery_sha(db, run_id, ref):
     db.commit()
 
 
-@pytest.mark.parametrize("debt_commit", ["a" * 40, "b" * 40])
+@pytest.mark.parametrize("case", ["binds", "other_commit", "approval_gate", "other_execution", "conflicting"])
 def test_not_yet_binds_a_legacy_ledger_entry_through_its_acceptance_debt(
-        db, frontier, monkeypatch, pending_increment, debt_commit):
+        db, frontier, monkeypatch, pending_increment, case):
     add, _ = frontier
     ref = add(write=True, **pending_increment)["ref"]
     worker = write_setup(db, monkeypatch)
     run_id = activate(db)
     debt = record_pending_delivery(db, run_id, ref)
-    if debt_commit != debt["commit_sha"]:
-        run = db.get(LazyUsageRun, run_id)
-        rt._set_review_debts(run, [{**debt, "commit_sha": debt_commit}])
-        db.commit()
+    debts = {"binds": [debt],
+             "other_commit": [{**debt, "commit_sha": "b" * 40}],
+             "approval_gate": [{**debt, "gate": "owner_approval"}],
+             "other_execution": [{**debt, "execution_id": "another-delivery"}],
+             "conflicting": [debt, {**debt, "commit_sha": "b" * 40, "gate": "owner_acceptance"}]}[case]
+    run = db.get(LazyUsageRun, run_id)
+    rt._set_review_debts(run, debts)
+    db.commit()
     _forget_delivery_sha(db, run_id, ref)
     monkeypatch.setattr(rt, "delegation_preflight", lambda units: {"ok": True})
     result = rt.advance(db, run_id)
-    if debt_commit == "a" * 40:
+    entry = db.get(LazyUsageRun, run_id).checkpoint["ledger"][ref]
+    if case == "binds":
         assert result["owed_reviews"] == []
         assert result["checkpoint"]["task_ref"] == ref
         assert result["checkpoint"]["write_scope"]["allowed"] == ["src/nested/parser.py"]
+        assert entry["delivery_sha"] == "a" * 40
         assert worker.verbs().count("start") == 1
     else:
-        assert any(d["gate"] == "owner_acceptance" for d in result["owed_reviews"])
-        assert worker.verbs().count("start") == 0
+        assert result["owed_reviews"]
+        assert "delivery_sha" not in entry                # nothing was bound to an ineligible debt
+        if case == "approval_gate":
+            assert any(d["gate"] == "owner_approval" for d in result["owed_reviews"])
+        else:
+            assert worker.verbs().count("start") == 0
 
 @pytest.mark.parametrize("case", [
     "no_decision", "missing_sol", "missing_opus", "wrong_reviewer", "wrong_judge",
