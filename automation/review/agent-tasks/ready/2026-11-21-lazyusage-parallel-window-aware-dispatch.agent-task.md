@@ -67,7 +67,30 @@ verification_evidence:
 review_evidence:
   - verdict: approve
     reviewer_provider: claude-opus-5-5
-    ref: "cross-family review 2026-11-26, APPROVE_WITH_CONDITIONS; conditions recorded in docs/runtime-work-packages/2026-11-21-lazyusage-parallel-window-aware-acceptance.md and below"
+    ref: "cross-family review 2026-11-26, APPROVE_WITH_CONDITIONS; conditions recorded in docs/runtime-work-packages/2026-11-21-lazyusage-parallel-window-aware-acceptance.md and below"  - ref: "sol-lab-ddb8226c-20261210"
+    reviewer_provider: "gpt-6.2-sol"
+    commit_sha: "ddb8226ca83fdeab64388faaa0dc9c20e1439105"
+    execution_id: "7609c0a7-cacd-4e63-b480-a56a220bc095"
+    verdict: "CHANGES_REQUIRED"
+    summary: "Sol review on 2026-12-10 of the lab delivery commit itself (steps 0-1 document): within steps 0-1 and leaves steps 2-6 unclaimed; P1: steps 2, 3 and 6 can proceed at concurrency one, the document over-blocks them; two P2s on idle-total arithmetic and the two-write canary prerequisite."
+  - ref: "opus-acceptance-20261207"
+    reviewer_provider: "claude-opus-5-5"
+    commit_sha: "ddb8226ca83fdeab64388faaa0dc9c20e1439105"
+    execution_id: "7609c0a7-cacd-4e63-b480-a56a220bc095"
+    verdict: "NOT_YET"
+    summary: "Opus acceptance decision of 2026-12-07 on this delivery (merged via PR #324 after controller amendments): NOT YET; smallest next step is plan steps 2, 3 and 6 with the cap off, steps 4-5 waiting on the liveness card's advisory-ownership fault tests (see the 2026-12-07 progress check)."
+acceptance_decision:
+  outcome: "not_yet"
+  execution_id: "7609c0a7-cacd-4e63-b480-a56a220bc095"
+  commit_sha: "ddb8226ca83fdeab64388faaa0dc9c20e1439105"
+  review_ref: "sol-lab-ddb8226c-20261210"
+  judge_ref: "opus-acceptance-20261207"
+  next_step: "Implement plan steps 2, 3 and 6 at concurrency one (the cap stays off): a WIP reservation keyed on LazyUsageRun.created_by plus repo_id and task_id, a durable parked state, and a status field that reports the WIP count and denial reasons, each with its tests. Correct the acceptance document where it says all implementation is blocked. Do not enable concurrency above one or run the canary; steps 4-5 wait for the liveness card's advisory-ownership fault tests."
+  next_step_paths:
+    - "src/lazy_usage_runtime.py"
+    - "routes/lazy_usage_routes.py"
+    - "tests/test_lazy_usage_runtime.py"
+    - "docs/runtime-work-packages/2026-11-21-lazyusage-parallel-window-aware-acceptance.md"
 ---
 
 ## Plan (written 2026-11-26 by the controller; step 0 is to verify it against HEAD)
@@ -169,3 +192,7 @@ Treat a work item as occupying a WIP slot from the **first admitted substantive 
 - Delivered so far: PR #324 merge bce2124693dabcb087369a4d9d4bd59ffcbe07d1: baseline and corrected disposition (steps 0-1); Opus APPROVE_WITH_CONDITIONS.
 - Unmet done-when criteria: all WIP and concurrency tests pass; status reports the WIP count and denial reasons.
 - Smallest next step (this is what the next dispatch of this card does): plan steps 2, 3 and 6 with the cap off (WIP reservation on LazyUsageRun.created_by plus repo_id/task_id, a durable parked state, a status field). Steps 4-5 wait for the liveness card's advisory-ownership fault tests.
+
+## Progress check (2026-12-10): structured NOT YET decision
+
+- The 2026-12-07 Opus NOT YET is recorded as `acceptance_decision` (finding N, #388; legacy ledger binding, finding S). Sol reviewed the lab delivery commit itself on 2026-12-10, citing the same next step. The next dispatch implements only that step, inside `next_step_paths`.
