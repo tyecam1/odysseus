@@ -1022,6 +1022,7 @@ def test_wip_owner_cap_and_status_across_activations(db, frontier, monkeypatch, 
         assert other.get("/api/lazy-usage/status").json()["wip"]["active_items"] == 1
         assert other.get("/api/lazy-usage/status").json()["wip"]["cap"] is None
         assert reader.get("/api/lazy-usage/status").json()["wip"]["active_items"] == 2
+        assert reader.get("/api/lazy-usage/status", params={"run_id": run_id}).json()["wip"]["denial_reasons"] == {}
     else:
         assert denials == {}
 
@@ -1106,10 +1107,12 @@ def test_wip_opt_in_inherits_aged_out_review_debt_at_cap(db, frontier, monkeypat
     assert response.status_code == 409 and "unsettled" in response.json()["detail"]
 
 
-@pytest.mark.parametrize("history", ["ledger", "debt", "id_only_debt"])
+@pytest.mark.parametrize("history", ["ledger", "debt", "id_only_debt", "id_only_open_match"])
 def test_wip_opt_in_fails_closed_on_unresolved_history(db, frontier, history):
     old = db.get(LazyUsageRun, activate(db))
     ref = "odysseus:ready/missing.md"
+    if history == "id_only_open_match":
+        frontier[0]("missing")
     if history == "ledger":
         rt._checkpoint(old, ledger={ref: {"revision": "old"}})
     else:
@@ -1182,13 +1185,15 @@ def test_wip_releases_only_on_exact_verified_and_shipped_delivery(db, frontier, 
     assert stage(acceptance_evidence=[{**evidence, "commit_sha": merge_sha}]) == "owner_acceptance"
     assert stage(acceptance_evidence=[evidence]) == "merge"
     assert stage(acceptance_evidence=[{**evidence, "merge_sha": merge_sha, "deployment": "not_required"}]) == "deployment"
+    partial = {**evidence, "merge_sha": merge_sha, "deployment": "not_required"}
+    assert stage(acceptance_evidence=[partial, evidence]) == "deployment"
     if requires_deployment:
         assert stage(acceptance_evidence=[{**evidence, "merge_sha": merge_sha, "deployment": "not_required",
                                            "deployment_ref": "owner disposition"}]) == "deployment"
         shipment = {"deployed_sha": merge_sha, "deployment_ref": "smoke"}
     else:
         shipment = {"deployment": "not_required", "deployment_ref": "owner disposition"}
-    _edit_wip_card(done, acceptance_evidence=[{**evidence, "merge_sha": merge_sha, **shipment}])
+    _edit_wip_card(done, acceptance_evidence=[partial, {**evidence, "merge_sha": merge_sha, **shipment}])
     monkeypatch.setattr(estate_router, "run_task", lambda task: read_result())
     monkeypatch.setattr(rt, "_usage_block", lambda *args: None)
     assert rt.advance(db, run_id)["checkpoint"]["task_ref"] == new_task["ref"]

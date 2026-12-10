@@ -1070,7 +1070,7 @@ def wip_status(db, owner, run=None):
     active_items = sum(row.state == "active" for row in rows)
     cap = (policy.cap or None) if policy else None
     denials = {}
-    if run and run.created_by == owner and cap and active_items >= cap:
+    if run and run.created_by == owner and run.state not in TERMINAL and cap and active_items >= cap:
         denials = {ref: entry for ref, entry in (run.checkpoint or {}).get("wip_denials", {}).items()
                    if isinstance(entry, dict) and entry.get("run_id") == run.id and entry.get("at")}
     return {"active_items": active_items,
@@ -1150,9 +1150,9 @@ def _inherit_wip(db, owner):
         try:
             repo = portfolio.parse_ref(ref)[0] if ref else None
             matches = by_ref.get(_task_key(ref), [])
-            if not matches and isinstance(task_id, str) and task_id.strip():
+            if not matches and repo and isinstance(task_id, str) and task_id.strip():
                 matches = [record for record in by_id.get(task_id.strip().casefold(), [])
-                           if not repo or record["repo_id"] == repo]
+                           if record["repo_id"] == repo]
             if len(matches) == 1:
                 record = matches[0]
                 meta, _ = _contract(frontier, record)
@@ -1280,6 +1280,7 @@ def _wip_shipment(item, execution, meta):
     decision = meta.get("acceptance_decision")
     if isinstance(decision, dict) and decision.get("execution_id") == execution.id and decision.get("outcome") == "not_yet":
         return False, "owner_acceptance"
+    stage = "owner_acceptance"
     for evidence in _wip_records(meta, "acceptance_evidence"):
         if (not item.revision or not merge_evaluator._text(evidence.get("ref"))
                 or evidence.get("execution_id") != execution.id or evidence.get("task_revision") != item.revision
@@ -1287,7 +1288,8 @@ def _wip_shipment(item, execution, meta):
             continue
         merge = evidence.get("merge_sha")
         if write and not merge_evaluator._sha(merge):
-            return False, "merge"
+            stage = "deployment" if stage == "deployment" else "merge"
+            continue
         # A write requires a positive deployment disposition, since older
         # owner contracts can require deployment in their prose alone.
         if write or item.requires_deployment or _requires_deployment(meta):
@@ -1298,9 +1300,10 @@ def _wip_shipment(item, execution, meta):
                     and evidence.get("deployment") == "not_required"
                     and merge_evaluator._text(evidence.get("deployment_ref"))):
                 return True, "complete"
-            return False, "deployment"
+            stage = "deployment"
+            continue
         return True, "complete"
-    return False, "owner_acceptance"
+    return False, stage
 
 
 def _update_wip_stage(item, execution, meta):
