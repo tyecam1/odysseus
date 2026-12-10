@@ -1091,11 +1091,14 @@ def _assess(frontier, run, record):
         return {**verdict, "blocker": "deterministic_route_is_not_execution"}
     if paid:
         health = estate_router.provider_allows_dispatch(provider)
-        if not health.get("allowed"):
+        # The provider-stated window is the same condition seen before any call
+        # fails: a read-only card may fail over to GLM on it, a write waits.
+        window = None if write else _usage_block(provider, write)
+        if not health.get("allowed") or window:
             # Verified Codex usage-limit failover goes through the existing
             # explicit-provider router, retaining scope. No launcher or
             # credential observation qualifies a GLM route.
-            if not write and provider == "codex" and health.get("state") == "quota_exhausted":
+            if not write and provider == "codex" and (health.get("state") == "quota_exhausted" or window):
                 alternate_task = {**task, "routing": {**task["routing"], "paid_provider": "glm"}}
                 alternate = estate_router.resolve_route(alternate_task, record_decision=False)
                 alternate_selected = alternate.get("route") or {}
@@ -1107,7 +1110,9 @@ def _assess(frontier, run, record):
                         and _reviewer_allowed(record, meta, alternate_selected)):
                     task, host, provider = alternate_task, alternate_host, "glm"
                 else:
-                    return {**verdict, "blocker": "provider_unavailable"}
+                    # Only the window held it back: advance parks on that, not on a broken provider.
+                    return {**verdict, "blocker": "provider_unavailable" if not health.get("allowed")
+                            else "provider_usage_window"}
             else:
                 return {**verdict, "blocker": "provider_unavailable"}
     children = frontier.get("_children", ())
@@ -1121,7 +1126,7 @@ def _assess(frontier, run, record):
         # Refresh qualification in run_task with the admitted placement.
         task = {**task, "placement": {"requested_host": host},
                 "routing": {**task["routing"], "paid_provider": provider}}
-    if _concurrency(run) > 1 and provider and _usage_block(provider, write):
+    if provider and _usage_block(provider, write):
         return {**verdict, "blocker": "provider_usage_window"}
     if kind != "reconnaissance" and meta.get("requires_zotero_read") is True:
         # A local manifest is evidence only for the host that can read it.
@@ -3186,6 +3191,11 @@ def advance(db, run_id):
                 _checkpoint(run, inbox_triage=triage)
             if not frontier["records"] and not frontier["unavailable"] and not frontier["warnings"] and not run.checkpoint.get("owed_reviews"):
                 return _finish(db, run, "completed", "authorised_work_exhausted")
+            if "provider_usage_window" in skips.values():
+                # Every admissible card waits on a provider-stated reset: that is a wait, not an empty turn.
+                _checkpoint(run, phase="idle")
+                return _park(db, run, "provider usage window: provider-stated reset pending",
+                             recheck_seconds=USAGE_RECHECK_SECONDS)
             _charge(run, no_delivery_turns=1)
             _checkpoint(run, phase="idle")
             reason = _budget_reason(run)

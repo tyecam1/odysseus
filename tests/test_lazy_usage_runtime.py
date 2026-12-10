@@ -946,6 +946,87 @@ def test_verified_quota_fails_over_only_to_qualified_glm_read(db, frontier, monk
     assert calls[0]["routing"]["paid_provider"] == "glm"
 
 
+def _spent_codex_window(monkeypatch, *, glm_qualified=True):
+    """The provider states a spent weekly window; no call has failed, so the outcome gate still allows Codex."""
+    from src import provider_usage
+
+    reading = {"source": provider_usage.LIVE_SOURCE, "confidence": "provider-stated",
+               "windows": [{"window_minutes": 10080, "used_percent": 99,
+                            "resets_at": (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()}]}
+    monkeypatch.setattr(provider_usage, "codex_windows_cached", lambda: reading)
+
+    def route(task, **kwargs):
+        provider = task["routing"].get("paid_provider", "codex")
+        qualified = ["codex", "codex-write"] if provider == "codex" else [provider] if glm_qualified else []
+        return {"route": {"executor": "none", "host": LAB, "model_alias": "code-strong"},
+                "hosts_checked": [{"host_id": LAB, "qualified_executors": qualified}]}
+
+    monkeypatch.setattr(estate_router, "resolve_route", route)
+
+
+def test_serial_run_skips_codex_write_while_window_spent(db, frontier, monkeypatch):
+    add, _ = frontier
+    write = add("a-write", write=True)
+    read = add("b-read")
+    _spent_codex_window(monkeypatch)
+    run = db.get(LazyUsageRun, activate(db))
+    skips = {}
+    selection = {**rt.refresh_frontier(["odysseus"]), "_selection_skips": skips}
+    verdict = rt._assess(selection, run, write)
+    assert verdict["ok"] is False and verdict["blocker"] == "provider_usage_window"
+    chosen = rt._choose(selection, run)
+    assert chosen[0]["ref"] == read["ref"] and chosen[5] == "glm"
+    assert skips == {write["ref"]: "provider_usage_window"}
+
+
+def test_read_only_fails_over_to_glm_when_window_spent(db, frontier, monkeypatch):
+    add, _ = frontier
+    add()
+    _spent_codex_window(monkeypatch)
+    assert estate_router.provider_allows_dispatch("codex")["allowed"] is True
+    calls = []
+    monkeypatch.setattr(estate_router, "run_task", lambda task: (calls.append(task), read_result())[1])
+    rt.advance(db, activate(db))
+    assert len(calls) == 1
+    assert calls[0]["routing"]["paid_provider"] == "glm"
+
+
+def test_advance_admits_glm_read_below_blocked_codex_write(db, frontier, monkeypatch):
+    add, _ = frontier
+    write = add("a-write", write=True)
+    read = add("b-read")
+    _spent_codex_window(monkeypatch)
+    calls = []
+    monkeypatch.setattr(estate_router, "run_task", lambda task: (calls.append(task), read_result())[1])
+    monkeypatch.setattr(park_lease_ops, "park_with_worktree", fail_dispatch)
+    view = rt.advance(db, activate(db))
+    assert [call["routing"]["paid_provider"] for call in calls] == ["glm"]
+    assert view["state"] != "paused" and view["checkpoint"]["task_ref"] == read["ref"]
+    assert view["checkpoint"]["skipped"] == {write["ref"]: "provider_usage_window"}
+
+
+def test_all_cards_window_blocked_parks_without_charging_no_delivery_turns(db, frontier, monkeypatch):
+    add, _ = frontier
+    add("a-write", write=True)
+    add("b-read")
+    _spent_codex_window(monkeypatch, glm_qualified=False)
+    monkeypatch.setattr(estate_router, "run_task", fail_dispatch)
+    monkeypatch.setattr(park_lease_ops, "park_with_worktree", fail_dispatch)
+    run_id = activate(db)
+    for _ in range(rt.CEILINGS["max_no_delivery_turns"] + 2):
+        before = utcnow_naive()
+        view = rt.advance(db, run_id)
+        assert view["state"] == "paused"
+        assert view["checkpoint"]["pause_reason"].startswith("provider usage window")
+        wait = datetime.fromisoformat(view["checkpoint"]["recheck_at"]) - before
+        assert timedelta(seconds=rt.USAGE_RECHECK_SECONDS - 5) <= wait <= timedelta(seconds=rt.USAGE_RECHECK_SECONDS + 60)
+        assert view["counters"].get("no_delivery_turns", 0) == 0
+        assert view["counters"]["paid_calls"] == 0
+        row = db.get(LazyUsageRun, run_id)
+        row.checkpoint = {**row.checkpoint, "recheck_at": (before - timedelta(seconds=1)).isoformat()}
+        db.commit()
+
+
 @pytest.mark.parametrize("review_kind", ["review", "independent-review", "bucket"])
 @pytest.mark.parametrize("alternate_model", [None, "glm-4", "sol", "glm-flash"])
 def test_quota_failover_revalidates_concrete_reviewer(db, frontier, monkeypatch, review_kind, alternate_model):
