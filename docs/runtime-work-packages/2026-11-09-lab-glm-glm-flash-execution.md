@@ -1,10 +1,10 @@
 # Lab GLM and GLM Flash execution evidence
 
-**2026-11-30 status: card `ready`; qualification unfinished.** The lab registry admits standard
-`glm` for read-only advisory work. The merged `glm-flash` route awaits its own
-host qualification. Both routes still need authenticated model-currency
-evidence and deployed canaries. The dated sections preserve the evidence
-available at each step. See the [latest recheck](#2026-11-30-acceptance-recheck).
+**2026-12-10 status:** the card is `ready` with a `NOT YET` acceptance decision.
+The lab registry admits standard `glm` for read-only advisory work. The
+merged `glm-flash` route awaits its own host qualification. Both routes
+still need authenticated model-currency evidence and live HTTP canaries.
+See the [lab transport recheck](#2026-12-10-lab-transport-recheck).
 
 Task: `2026-11-09-qualify-glm-and-glm-flash-on-lab-odysseus`.
 
@@ -239,3 +239,47 @@ post-restart checks remain open. For rollback, record the live baseline
 before activation and verify restoration of service health, Codex default
 dispatch, GLM admission, and lease state after the authorised restart.
 The observed transport failure establishes no required account action.
+
+## 2026-12-10 lab transport recheck
+
+This recheck covers the next step in `opus-acceptance-glm-20261209` under
+`estate-queue-priority-execution@v2`. The worktree, lab deployment checkout,
+and GitHub `dev` matched `fd9229749549c25effe16eb0c6376a60cb7bf845`.
+The checkout revision establishes which files were on disk. Deployed API
+health could not be confirmed. [GitHub comparison](https://github.com/tyecam1/odysseus/compare/fd9229749549c25effe16eb0c6376a60cb7bf845...dev)
+
+- The `aoteru` CLI was absent from `PATH` (exit `127`), and the bundled
+  preflight client had no backend configuration. The loopback health probe
+  failed to connect (`curl` exit `7`). The registered tailnet HTTP and SSH
+  probes failed to resolve the lab hostname. Direct IPv4 and IPv6 socket
+  creation returned `EPERM`. The user service bus was also inaccessible.
+- At 15:32 UTC the read-only estate ledger showed the active lease
+  `812fc381-a187-4812-ac19-1adc4bf6c32c` for this worktree and its running
+  `codex-write` execution `098b13e5-852f-4f37-a27b-9f597e8e606e` on
+  `hz2-workstation`. Local preflight used an in-memory snapshot of the
+  lease and recent provider outcomes, with read-only launcher health probes.
+  It recommended deterministic checks on the lab, admitted standard `glm`
+  for advisory work, and returned `provider_unqualified` for `glm-flash`.
+  Preflight ruled out a second Codex dispatch under the recorded lease. The last
+  Claude outcome was `auth_failed` with an expired cooldown, and the last
+  shared GLM outcome was `ok`. Subscription capacity and reset times remain
+  unknown for all three providers.
+- Both launchers were executable. Static inspection found no catalogue
+  interface in either wrapper. The last attested standard GLM route in the
+  ledger was `a75b3495-db33-4034-9ca2-eefd545dc849` on 2026-12-07, with
+  `concrete_model: glm-5.3`. The ledger contained no attested Flash route.
+
+| Route | Authenticated catalogue | Launcher sentinel | `/api/estate/run` canary | Exit status and verified model for this recheck |
+|---|---|---|---|---|
+| `glm` | Unavailable | Pending | Pending | Unavailable |
+| `glm-flash` | Unavailable | Pending | Pending | Unavailable |
+
+The session could reach the lab files and ledger. A governed lab dispatch
+still needs working transport to the authenticated provider and estate API.
+Recheck when that route is available. The local preflight leaves the Flash
+admission gate in place, so a positive Flash HTTP canary also requires an
+authorised canary environment. The read-only qualification PR remains gated
+on both exact-input canaries and authenticated currency evidence. The owning
+Odysseus controller retains acceptance reconciliation
+(`nondelegation_reason: final_acceptance`) and the Sol verification and Opus
+decision on any new qualification evidence.
