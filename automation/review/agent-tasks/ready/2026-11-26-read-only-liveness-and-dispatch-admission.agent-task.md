@@ -51,6 +51,10 @@ verification_evidence:
     commit_sha: 14d2e1901b88f90852d5e0492b57373f149097e5
     ref: "automation/review/2026-11-26-liveness-admission-handoff.md + docs/runtime-work-packages/2026-11-26-liveness-and-admission.md (design commit; controller check of 2026-11-26: files within allowed paths, Markdown only, all relative links resolve)"
     verified_by: "controller (claude-sonnet-5-5), deterministic link and scope check on the lab"
+  - result: "pass"
+    commit_sha: "9eb84548de2816541ef45c6c49506cde984fac81"
+    ref: "lab suite at exactly this lab delivery commit (execution fb267795, pushed by the lab as PR #404): 11282 passed, 47 skipped, 5 xfailed, exit 0; after the Opus FIX at 882e5f9d: 11285 passed, exit 0; merged as cd69d44f"
+    verified_by: "controller (claude-opus-5-5), 2026-12-10: full pytest suite on the lab in a throwaway worktree at exactly this commit"
 review_evidence:
   - verdict: approve
     reviewer_provider: claude-opus-5-5
@@ -67,13 +71,25 @@ review_evidence:
     execution_id: "19fc4b65-c6a4-49bb-b0b1-264c5a1863a6"
     verdict: "NOT_YET"
     summary: "Opus acceptance decision of 2026-12-07 on this delivery (reported in PR #372, recorded as the progress check below): NOT YET; its smallest next step was plan steps 2-4 and 6, staged as review condition 5 says."
+  - ref: "sol-pr404-9eb84548-20261210"
+    reviewer_provider: "gpt-6.2-sol"
+    commit_sha: "9eb84548de2816541ef45c6c49506cde984fac81"
+    execution_id: "fb267795-75d4-4adf-a25a-5581ea06b0e8"
+    verdict: "CHANGES_REQUIRED"
+    summary: "Sol on PR #404 head 9eb84548 (this commit), 2026-12-10: 2 P1 (a late-exiting group left the row running; launching committed before pipe/Popen could fail), fixed by the Opus FIX at 882e5f9d; the fix delta drew 2 narrower P1s that Opus ruled non-blocking and carried into the next step."
+  - ref: "opus-pr404-20261210"
+    reviewer_provider: "claude-opus-5-5"
+    commit_sha: "9eb84548de2816541ef45c6c49506cde984fac81"
+    execution_id: "fb267795-75d4-4adf-a25a-5581ea06b0e8"
+    verdict: "NOT_YET"
+    summary: "Opus decision 2026-12-10 on PR #404: MERGE after the FIX and a green full suite at 882e5f9d; acceptance NOT YET. The next step is the plan step 4 residuals, then stop."
 acceptance_decision:
   outcome: "not_yet"
-  execution_id: "19fc4b65-c6a4-49bb-b0b1-264c5a1863a6"
-  commit_sha: "14d2e1901b88f90852d5e0492b57373f149097e5"
-  review_ref: "sol-lab-14d2e190-20261210"
-  judge_ref: "opus-acceptance-20261207"
-  next_step: "Implement plan step 4 only (explicit advisory ownership and its fault tests), staged as review condition 5 says: Linux lab only, default behaviour of synchronous results unchanged, no liveness switch or bounds work. (1) Add one nullable additive ownership field to the execution row (sqlite and postgres migration helpers) holding host label, a stable machine identity, boot id, backend pid, process start ticks and process group id; leave worker_handle_json NULL. (2) Write an explicit ownership-pending marker in the same transaction that creates the row, so a NULL field means a legacy row and a pending marker means the crash window, then publish the backend identity durably before the backend does provider work, and test a crash between launch and recording. (3) Settle an advisory row by conditional update in finally only after the backend process group is proven empty, even while the shared control-plane PID is alive; otherwise leave it unresolved with a reason. (4) Extend the legacy reconciler so a restarted control plane verifies the recorded identity and that the former controller no longer owns the call, when a verified group-scoped binding that survives group-id reuse exists (for example a handle that targets the verified group, not only its leader), signals only through it, waits until the group is empty and only then records an interrupted run with unknown usage; if the group already exited before terminal persistence it records the interruption without signalling; if no such binding exists it never signals by numeric id and leaves the row unresolved unless the group's exit is proven, in which case it settles without signalling; a changed boot id settles without signalling only when the reconciler proves it is on the same machine (host label and machine identity both match the record); a different machine, ambiguous identity or an unavailable proof leaves the row unresolved and never signals; a pending marker stays unresolved; rows with a NULL field behave exactly as today. (5) Fault tests: once ownership is recorded and the backend's process group is proven empty, a killed backend leaves no running row, and the row stays unresolved when emptiness cannot be proven (a backend killed before ownership is recorded also leaves its pending row unresolved, and the test asserts that no provider call started before ownership was durable); replay of the same execution id is refused; control-plane restart mid-run; the legacy-row and synchronous-result regressions. (6) Append the findings, fault-test output and actual model to the result document without rewriting the approved design, then run focused tests and the full lab suite once."
+  execution_id: "fb267795-75d4-4adf-a25a-5581ea06b0e8"
+  commit_sha: "9eb84548de2816541ef45c6c49506cde984fac81"
+  review_ref: "sol-pr404-9eb84548-20261210"
+  judge_ref: "opus-pr404-20261210"
+  next_step: "Plan step 4 residuals, then stop:\n(1) Write a fault test that drives `_call_owned_advisory` past its deadline with a hanging fake worker. The row is released, no numeric-id signal is sent, and the row settles on group exit.\n(2) Codex's MCP server leaves the provider's process group (see the timeout comment in estate_router.py). Show that settlement covers same-session descendants, or add the cgroup that review condition 5 reserves for this.\n(3) Exercise the PostgreSQL migration, or mark it unverified.\n(4) Let `settle_advisory_dispatch` settle a `launching` row whose dispatch started. This is safe: the `recorded` write requires `running` plus the exact `launching` record, and the gate opens only after it, so no backend ran or can run. Add a fault test that fails both the `recorded` and `not_launched` writes, and correct the liveness doc sentence.\n(5) In the `not_launched` branch, persist `succeeded` only when `dispatch.acknowledged`, with a test.\n(6) Add a late-exit test with a positive grace where the group empties on a later probe.\nAppend the results and run the full lab suite."
   next_step_paths:
     - "src/lazy_usage_runtime.py"
     - "src/estate_router.py"
@@ -177,6 +193,10 @@ Fault tests: a long read that keeps producing output completes; a silent hang is
 - Unmet done-when criteria: the four fault tests and the switch-off regression test pass; full suite green. No implementation exists yet.
 - Smallest next step as decided then (superseded for dispatch: the current increment above sequences step 4 first and is what the next dispatch does): plan steps 2-4 and 6, staged as review condition 5 says (Codex only, Linux lab only, setsid with boot_id/PID/start-time settlement, switch off by default), with the four fault tests, the switch-off regression test, the control-plane restart test (condition 6) and a full lab suite.
 
-## Progress check (2026-12-10): structured NOT YET decision
+## Progress check (2026-12-10, historical): the #401 decision, spent by execution fb267795
 
-- The 2026-12-07 Opus NOT YET is recorded as `acceptance_decision` (finding N; legacy ledger binding, finding S: the ledger entry has no delivery sha, so the unique owner_acceptance debt's commit is the bound commit). Sol reviewed the lab delivery commit itself on 2026-12-10 and asked for changes to the design text, carried into the increment's done-when. The controller (not the Opus decision) sequences plan step 4 first, because the parallel-dispatch card's steps 4-5 wait on its fault tests. The 2026-12-07 decision concerned this card's only owner_acceptance debt, execution 19fc4b65 at the delivery commit named above. The next dispatch implements only the recorded next step, inside `next_step_paths`; plan steps 2, 3 and the remaining part of step 6 follow after it is accepted.
+- The 2026-12-07 Opus NOT YET was recorded as `acceptance_decision` (finding N; legacy ledger binding, finding S: the ledger entry has no delivery sha, so the unique owner_acceptance debt's commit is the bound commit). Sol reviewed the lab delivery commit itself on 2026-12-10 and asked for changes to the design text, carried into the increment's done-when. The controller (not the Opus decision) sequences plan step 4 first, because the parallel-dispatch card's steps 4-5 wait on its fault tests. The 2026-12-07 decision concerned this card's only owner_acceptance debt, execution 19fc4b65 at the delivery commit named above. The next dispatch implements only the recorded next step, inside `next_step_paths`; plan steps 2, 3 and the remaining part of step 6 follow after it is accepted.
+
+## Progress check (2026-12-10, after #404)
+
+- Plan step 4 (durable advisory ownership with fault tests) merged as #404 (cd69d44f). The `acceptance_decision` above supersedes the #401 decision (spent by execution fb267795) and carries the step 4 residuals.
