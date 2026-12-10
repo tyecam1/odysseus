@@ -17,9 +17,11 @@ onto execution_id being server-generated here. Whether idempotent-retry
 dedup should be added is an open design question, not decided by this
 file either way.
 """
+import json
 import os
 import signal
 import subprocess
+import sys
 import threading
 import time
 
@@ -34,6 +36,7 @@ import core.database as cdb
 from core.database import EstateExecution, RoutingDecision, get_db_session
 
 import src.estate_router as estate_router
+from src import estate_write_lane as lane
 
 
 def _fake_popen_factory(hold_event, exit_code=0, output="ok"):
@@ -222,6 +225,189 @@ def test_no_permanent_phantom_running_after_process_death(runtime_db, monkeypatc
 
 # ---------------------------------------------------------------------
 # Restart / reconciliation
+
+
+def test_sqlite_advisory_ownership_migration_preserves_legacy_rows(runtime_db, monkeypatch):
+    from sqlalchemy import text
+
+    with get_db_session() as db:
+        engine = db.get_bind()
+        db.add(EstateExecution(id="legacy", objective="synthetic", executor="lazyusage-advisory", provider="codex",
+                               host_id="test-lab", repo_id="odysseus", lifecycle_state="running"))
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE estate_executions DROP COLUMN advisory_ownership_json"))
+    monkeypatch.setattr(cdb, "engine", engine)
+    cdb._migrate_add_estate_execution_worker_columns()
+    cdb._migrate_add_estate_execution_worker_columns()
+    with get_db_session() as db:
+        row = db.get(EstateExecution, "legacy")
+        assert row.lifecycle_state == "running"
+        assert row.advisory_ownership_json is None and row.worker_handle_json is None
+
+
+@pytest.mark.parametrize("scenario,expected,signal_calls", [
+    ("group_already_exited", "interrupted", 0),
+    ("controller_alive", "running", 0),
+    ("verified_group", "interrupted", 1),
+    ("group_unproved", "running", 1),
+    ("binding_missing", "running", 1),
+    ("same_machine_reboot", "interrupted", 0),
+    ("different_machine_reboot", "running", 0),
+    ("different_host_reboot", "running", 0),
+    ("namespace_unknown", "running", 0),
+    ("identity_unavailable", "running", 0),
+    ("pending", "running", 0),
+])
+def test_advisory_recovery_requires_machine_controller_and_group_proof(
+    runtime_db, monkeypatch, scenario, expected, signal_calls,
+):
+    identity = {"host_id": "test-lab", "machine_id": "test-machine", "boot_id": "test-boot",
+                "pid_namespace": "test-namespace"}
+    record = {**identity, "state": "recorded", "pid": 4200, "pgid": 4200, "start_ticks": 4,
+              "proc_inode": 17, "controller_pid": 4100, "controller_start_ticks": 3}
+    if scenario.endswith("reboot"):
+        identity["boot_id"] = "new-boot"
+    if scenario == "different_machine_reboot":
+        identity["machine_id"] = "different-machine"
+    if scenario == "different_host_reboot":
+        identity["host_id"] = "different-host"
+    if scenario == "namespace_unknown":
+        identity["pid_namespace"] = "different-namespace"
+    if scenario == "pending":
+        record = {"state": "launching"}
+
+    def here():
+        if scenario == "identity_unavailable":
+            raise OSError("unavailable identity")
+        return identity
+
+    probes, bindings = [], []
+
+    def group_empty(ownership):
+        probes.append(ownership)
+        return scenario == "group_already_exited" or (scenario == "verified_group" and len(probes) >= 3)
+
+    def signal_group(ownership):
+        assert probes == [record]
+        bindings.append(ownership)
+        return scenario != "binding_missing"
+
+    clock = iter((0.0, 2.0)) if scenario == "group_unproved" else iter((0.0, 0.1))
+    monkeypatch.setattr(estate_router, "_advisory_host_identity", here)
+    monkeypatch.setattr(lane, "_advisory_controller_gone", lambda ownership: scenario != "controller_alive")
+    monkeypatch.setattr(lane, "_advisory_group_empty", group_empty)
+    monkeypatch.setattr(lane, "_signal_verified_advisory_group", signal_group)
+    monkeypatch.setattr(lane.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(lane.time, "sleep", lambda seconds: None)
+    with get_db_session() as db:
+        db.add(EstateExecution(id="advisory", objective="synthetic", executor="lazyusage-advisory", provider="codex",
+                               host_id="test-lab", repo_id="odysseus", lifecycle_state="running",
+                               advisory_ownership_json=json.dumps(record)))
+    with get_db_session() as db:
+        assert lane._reconcile_legacy(db, EstateExecution) == int(expected == "interrupted")
+        row = db.get(EstateExecution, "advisory")
+        assert row.lifecycle_state == expected
+        assert bool(row.finished_at) == (expected == "interrupted")
+        assert row.error and row.result_json is None and row.worker_handle_json is None
+    assert bindings == [record] * signal_calls
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="requires a real Linux process group")
+def test_advisory_group_binding_rejects_reused_identity(monkeypatch):
+    with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"],
+                          stdin=subprocess.PIPE, start_new_session=True) as proc:
+        backend = estate_router._advisory_process(proc.pid)
+        record = {"pid": proc.pid, "pgid": proc.pid, "start_ticks": backend["start_ticks"],
+                  "proc_inode": backend["proc_inode"]}
+        signals = []
+
+        def pidfd_signal(fd, sig, info, flags):
+            assert estate_router._advisory_proc_identity(fd)["pgid"] == proc.pid
+            signals.append((sig, flags))
+
+        monkeypatch.setattr(signal, "pidfd_send_signal", pidfd_signal, raising=False)
+        try:
+            assert not lane._signal_verified_advisory_group({**record, "start_ticks": record["start_ticks"] + 1})
+            assert not lane._signal_verified_advisory_group({**record, "proc_inode": record["proc_inode"] + 1})
+            assert signals == []
+            assert lane._signal_verified_advisory_group(record)
+            assert signals == [(signal.SIGKILL, 1 << 2)]
+        finally:
+            proc.stdin.close()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="requires Linux procfs and orphan adoption")
+def test_advisory_controller_restart_mid_run(runtime_db, monkeypatch, tmp_path):
+    import ctypes
+
+    ready = tmp_path / "provider-started"
+    release = tmp_path / "provider-release"
+    provider = """
+import json, os, sqlite3, sys, time
+from pathlib import Path
+with sqlite3.connect(sys.argv[1]) as db:
+    ownership = json.loads(db.execute('select advisory_ownership_json from estate_executions where id=?',
+                                      ('restart',)).fetchone()[0])
+assert ownership['state'] == 'recorded' and ownership['pid'] == os.getpid()
+Path(sys.argv[2]).touch()
+deadline = time.monotonic() + 15
+while not Path(sys.argv[3]).exists() and time.monotonic() < deadline:
+    time.sleep(0.02)
+"""
+    controller = """
+import sys
+from src import estate_router as router
+router.current_host_id = lambda: 'test-lab'
+dispatch = router.AdvisoryDispatch('restart')
+claim = ('restart', dispatch.start('test-lab'))
+with router._spawn_advisory_backend([sys.executable, '-c', sys.argv[1], *sys.argv[2:]],
+                                    claim=claim, start_new_session=True) as backend:
+    backend.wait(timeout=20)
+"""
+    with get_db_session() as db:
+        path = db.get_bind().url.database
+        db.add(EstateExecution(id="restart", objective="synthetic", executor="lazyusage-advisory", provider="codex",
+                               host_id="test-lab", repo_id="odysseus", lifecycle_state="running",
+                               advisory_ownership_json=estate_router.ADVISORY_OWNERSHIP_PENDING))
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{path}")
+    monkeypatch.setattr(lane, "_signal_verified_advisory_group", lambda ownership: False)
+    libc = ctypes.CDLL(None, use_errno=True)
+    previous = ctypes.c_int()
+    assert libc.prctl(37, ctypes.byref(previous), 0, 0, 0) == 0  # PR_GET_CHILD_SUBREAPER
+    assert libc.prctl(36, 1, 0, 0, 0) == 0  # PR_SET_CHILD_SUBREAPER
+    backend_pid = None
+    proc = None
+    try:
+        proc = subprocess.Popen([sys.executable, "-c", controller, provider, path, str(ready), str(release)])
+        deadline = time.monotonic() + 8
+        while not ready.exists() and proc.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert ready.exists()
+        with get_db_session() as db:
+            row = db.get(EstateExecution, "restart")
+            backend_pid = json.loads(row.advisory_ownership_json)["pid"]
+            assert lane._reconcile_legacy(db, EstateExecution) == 0
+            assert "controller" in db.get(EstateExecution, "restart").error
+        proc.kill()
+        assert proc.wait(timeout=5) == -signal.SIGKILL
+        with get_db_session() as db:
+            assert lane._reconcile_legacy(db, EstateExecution) == 0
+            assert "no verified signal binding" in db.get(EstateExecution, "restart").error
+        release.touch()
+        assert os.waitpid(backend_pid, 0) == (backend_pid, 0)
+        backend_pid = None
+        with get_db_session() as db:
+            assert lane._reconcile_legacy(db, EstateExecution) == 1
+            row = db.get(EstateExecution, "restart")
+            assert row.lifecycle_state == "interrupted" and row.result_json is None
+    finally:
+        release.touch(exist_ok=True)
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+        if backend_pid is not None:
+            os.waitpid(backend_pid, 0)
+        assert libc.prctl(36, previous.value, 0, 0, 0) == 0
 # ---------------------------------------------------------------------
 
 def test_completed_execution_survives_reconciliation_sweep(runtime_db, monkeypatch, tmp_path):
