@@ -15,7 +15,8 @@ CONTRACT=${7:-}; PUSH=${8:-}
 if [ -n "$CONTRACT" ]; then CONTRACT=$(realpath "$CONTRACT"); fi
 name=$(basename "$(git -C "$CLONE" remote get-url origin)" .git)
 WT=/home/agent/aoteru-worktrees/ultra-$TAG-$name
-git -C "$CLONE" fetch -q origin "+refs/heads/*:refs/remotes/origin/*"
+git -C "$CLONE" fetch -q --prune origin "+refs/heads/*:refs/remotes/origin/*"
+git -C "$CLONE" rev-parse -q --verify "$OLD^{commit}" >/dev/null || { echo "OLD_BASE_SHA $OLD is not a commit in $CLONE" >&2; exit 2; }
 if [ -d "$WT" ]; then git -C "$CLONE" worktree remove --force "$WT"; fi
 for b in integ base head; do git -C "$CLONE" branch -q -D "ultra/$TAG-$b" 2>/dev/null || true; done
 git -C "$CLONE" worktree add -q -b "ultra/$TAG-integ" "$WT" "origin/$DEF"
@@ -55,5 +56,5 @@ read -r NF NL < <(git diff --numstat "ultra/$TAG-base" "ultra/$TAG-head" | awk -
 echo "DIFF files=$NF lines=$NL (limit 500 files / 8000 lines)"
 if [ "$PUSH" = "--push" ]; then
   if [ "$NL" -gt 7950 ] || [ "$NF" -gt 500 ]; then echo "NOT PUSHED: over budget"; exit 3; fi
-  git push -q origin "ultra/$TAG-integ" "ultra/$TAG-base" "ultra/$TAG-head" && echo PUSHED
+  git push -q --atomic origin "ultra/$TAG-integ" "ultra/$TAG-base" "ultra/$TAG-head" && echo PUSHED
 fi
