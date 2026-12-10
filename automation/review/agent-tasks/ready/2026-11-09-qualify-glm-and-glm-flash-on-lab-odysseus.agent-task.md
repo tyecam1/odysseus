@@ -185,7 +185,7 @@ acceptance_decision:
 
 ## Progress check (2026-12-10, historical): the #400 decision, spent by execution 098b13e5
 
-- The 2026-12-09 Opus NOT YET was recorded as `acceptance_decision` (legacy ledger binding via the owner-acceptance debt's commit, finding S). Sol reviewed PR #363's first head 097051f0, tree-identical to the delivery commit, and cited the same delivery. That dispatch (execution 098b13e5) implemented only the recorded step; the `acceptance_decision` now on this card, recorded after #402, supersedes it.
+- The 2026-12-09 Opus NOT YET was recorded as `acceptance_decision` (legacy ledger binding via the owner-acceptance debt's commit, finding S). Sol reviewed PR #363's first head 097051f0, tree-identical to the delivery commit, and cited the same delivery. That dispatch (execution 098b13e5) was blocked on transport and recorded the blocker (#402); the `acceptance_decision` now on this card, recorded after #402, supersedes it.
 - This card has `requires_web: true`; a lab without web access may skip it as requires_web_unavailable.
 
 ## Progress check (2026-12-10, after #402)
