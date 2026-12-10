@@ -243,7 +243,11 @@ def activate_run(db, owner, repo_scope=None, budget_overrides=None, coordinator=
     if cap is not None and owner != "api-token":
         policy = _lock_wip_policy(db, owner)
         if cap and not policy.history_reconciled:
-            _inherit_wip(db, owner)
+            try:
+                _inherit_wip(db, owner)
+            except RunError:
+                db.rollback()
+                raise
             policy.history_reconciled = True
         policy.cap = cap
     db.add(run)
@@ -1063,14 +1067,20 @@ def _wip_items(db, owner):
 def wip_status(db, owner, run=None):
     policy = db.get(LazyUsageWipPolicy, owner)
     rows = _wip_items(db, owner).order_by(LazyUsageWorkItem.created_at, LazyUsageWorkItem.task_id).all()
-    return {"active_items": sum(row.state == "active" for row in rows),
-            "cap": (policy.cap or None) if policy else None,
+    active_items = sum(row.state == "active" for row in rows)
+    cap = (policy.cap or None) if policy else None
+    denials = {}
+    if run and run.created_by == owner and run.state not in TERMINAL and cap and active_items >= cap:
+        denials = {ref: entry for ref, entry in (run.checkpoint or {}).get("wip_denials", {}).items()
+                   if isinstance(entry, dict) and entry.get("run_id") == run.id and entry.get("at")}
+    return {"active_items": active_items,
+            "cap": cap,
             "parked_unfinished": sum(row.state == "parked" for row in rows),
             "items": [{"repo_id": row.repo_id, "task_id": row.task_id, "task_ref": row.task_ref,
                        "revision": row.revision, "execution_id": row.execution_id, "state": row.state,
                        "stage": row.stage, **({"parking": row.parking} if row.state == "parked" else {})}
                       for row in rows],
-            "denial_reasons": (run.checkpoint or {}).get("wip_denials", {}) if run else {}}
+            "denial_reasons": denials}
 
 
 def _requires_deployment(meta):
@@ -1080,6 +1090,27 @@ def _requires_deployment(meta):
 def _wip_records(meta, key):
     rows = meta.get(key)
     return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+
+
+def _legacy_wip_acceptance(meta):
+    evidence = meta.get("acceptance_evidence")
+    entries = evidence if isinstance(evidence, list) else [evidence]
+    return (str(meta.get("status", "")).lower() in TASK_TERMINAL
+            and bool(entries) and all(merge_evaluator._text(entry) for entry in entries))
+
+
+def _archived_wip_card(ref, frontier):
+    repo, _, filename = portfolio.parse_ref(ref)
+    queue = portfolio.queue_path(frontier["roots"][repo], Path(portfolio.LAYOUT[repo][0]))
+    matches = []
+    for bucket in ("done", "rejected"):
+        try:
+            matches.append(portfolio.split_card(portfolio.read_card(queue, bucket, filename)))
+        except FileNotFoundError:
+            continue
+    if len(matches) == 1 and str(matches[0][0].get("status", "")).lower() in TASK_TERMINAL:
+        return matches[0]
+    return {}, ""
 
 
 def _wip_card(item, frontier):
@@ -1092,11 +1123,8 @@ def _wip_card(item, frontier):
         if matches:
             meta, body = _contract(frontier, matches[0])
         else:
-            _, _, filename = portfolio.parse_ref(item.task_ref)
-            root = frontier["roots"][item.repo_id]
-            queue = portfolio.queue_path(root, Path(portfolio.LAYOUT[item.repo_id][0]))
-            meta, body = portfolio.split_card(portfolio.read_card(queue, "done", filename))
-        if _wip_key({"ref": item.task_ref}, meta) == (item.repo_id, item.task_id):
+            meta, body = _archived_wip_card(item.task_ref, frontier)
+        if meta and _wip_key({"ref": item.task_ref}, meta) == (item.repo_id, item.task_id):
             return meta, card_revision(meta, body)
     except (OSError, ValueError, KeyError):
         pass
@@ -1104,32 +1132,70 @@ def _wip_card(item, frontier):
 
 
 def _inherit_wip(db, owner):
-    # The previous runtime kept bounded per-owner history. Inherit linked
-    # attempts on open cards and pending debts, never every card in a bucket.
-    frontier = refresh_frontier(list(portfolio.LAYOUT))
-    records = {record["ref"]: record for record in frontier["records"]}
-    open_cards = {_task_key(ref): record for ref, record in records.items()}
+    # The replay ledger is bounded; WIP must also account for debts and older
+    # attempts still recorded in the owner's run history.
+    scope = list(portfolio.LAYOUT)
+    frontier = refresh_frontier(scope)
+    ledger, debts = _inherited_history(db, scope, owner, for_wip=True)
     existing = {(row.repo_id, row.task_id) for row in db.query(LazyUsageWorkItem).filter_by(owner=owner)}
-    ledger, debts = _inherited_history(db, list(portfolio.LAYOUT), owner)
-    owed = {_task_key(debt["task_ref"]) for debt in debts if debt.get("task_ref")}
-    for ref, entry in sorted(ledger.items(), key=lambda pair: pair[1].get("at") or "", reverse=True):
-        execution_id = entry.get("execution_id")
-        if not execution_id or not entry.get("revision"):
+    by_ref, by_id = {}, {}
+    for record in frontier["records"]:
+        if not record.get("fix_round_id"):
+            by_ref.setdefault(_task_key(record["ref"]), []).append(record)
+            by_id.setdefault(_wip_key(record, record)[1], []).append(record)
+    attempts, pending = {}, {}
+
+    @cache
+    def resolve(ref, task_id=None):
+        try:
+            repo = portfolio.parse_ref(ref)[0] if ref else None
+            matches = by_ref.get(_task_key(ref), [])
+            if not matches and repo and isinstance(task_id, str) and task_id.strip():
+                matches = [record for record in by_id.get(task_id.strip().casefold(), [])
+                           if record["repo_id"] == repo]
+            if len(matches) == 1:
+                record = matches[0]
+                meta, _ = _contract(frontier, record)
+                key = _wip_key(record, meta)
+                if sum(candidate["repo_id"] == key[0] for candidate in by_id.get(key[1], [])) <= 1:
+                    return key, record["ref"], meta
+            if not matches and ref:
+                meta, _ = _archived_wip_card(ref, frontier)
+                if meta:
+                    return _wip_key({"ref": ref}, meta), ref, meta
+        except (OSError, ValueError, KeyError):
+            pass
+        raise RunError(409, "WIP opt-in could not resolve a historical owner card")
+
+    for ref, entry in sorted(ledger.items(), key=lambda pair: pair[1].get("at") or ""):
+        if entry.get("outcome") == "protected_handoff":
             continue
         fix = entry.get("fix_round") or {}
-        owner_ref = fix.get("parent_ref") or ref
-        record = open_cards.get(_task_key(owner_ref))
-        if not record and _task_key(owner_ref) not in owed:
+        key, current_ref, meta = resolve(fix.get("parent_ref") or ref)
+        attempts[key] = (current_ref, meta, entry)
+    for debt in sorted(debts, key=lambda entry: entry.get("opened_at") or ""):
+        ref = debt.get("task_ref")
+        fix = (ledger.get(ref) or {}).get("fix_round") or {}
+        key, current_ref, meta = resolve(fix.get("parent_ref") or ref, debt.get("task_id"))
+        pending[key] = (current_ref, meta, debt)
+
+    for key in sorted(attempts.keys() | pending.keys()):
+        ref, meta, evidence = pending[key] if key in pending else attempts[key]
+        if key in existing or (key not in pending and str(meta.get("status", "")).lower() in TASK_TERMINAL):
             continue
-        repo_id, task_id = _wip_key(record or {"ref": owner_ref}, record or {})
-        if (repo_id, task_id) in existing:
-            continue
-        existing.add((repo_id, task_id))
-        meta = _card_meta({"task_ref": (record or {}).get("ref", owner_ref), "repo_id": repo_id}, frontier)
-        db.add(LazyUsageWorkItem(owner=owner, repo_id=repo_id, task_id=task_id, task_ref=owner_ref,
-                                 revision=entry["revision"], execution_id=execution_id,
+        attempt = attempts[key][2] if key in attempts else {}
+        # Keep a later recorded attempt bound to the slot even when an
+        # older execution still has outstanding debt on the same card.
+        if evidence.get("opened_at") and (attempt.get("at") or "") > evidence["opened_at"]:
+            evidence = attempt
+        execution_id = evidence.get("execution_id")
+        revision = evidence.get("revision") or evidence.get("task_revision")
+        if not revision and execution_id and execution_id == attempt.get("execution_id"):
+            revision = attempt.get("revision")
+        db.add(LazyUsageWorkItem(owner=owner, repo_id=key[0], task_id=key[1], task_ref=ref,
+                                 revision=revision or "", execution_id=execution_id,
                                  requires_review=_review_required(meta), requires_deployment=_requires_deployment(meta),
-                                 stage="execution"))
+                                 stage="legacy_acceptance" if _legacy_wip_acceptance(meta) else "execution"))
 
 
 def _wip_wait_gate(meta, repo_id, approved_scopes):
@@ -1177,7 +1243,8 @@ def park_work_item(db, owner, task_ref, evidence, next_step, exception=None):
         raise RunError(409, "current owner card has no evidenced protected wait")
     run = db.get(LazyUsageRun, item.run_id) if item.run_id else None
     execution = db.get(EstateExecution, item.execution_id) if item.execution_id else None
-    if ((run and run.checkpoint.get("wip_item") == list(key)
+    if ((not item.run_id and not item.execution_id)
+        or (run and run.checkpoint.get("wip_item") == list(key)
          and (run.checkpoint.get("in_flight_execution_id") or run.checkpoint.get("phase") == "preparing"))
         or (item.execution_id and (execution is None or execution.lifecycle_state not in EXECUTION_TERMINAL
                                    or execution.worktree_resolution == "unresolved"))
@@ -1213,14 +1280,16 @@ def _wip_shipment(item, execution, meta):
     decision = meta.get("acceptance_decision")
     if isinstance(decision, dict) and decision.get("execution_id") == execution.id and decision.get("outcome") == "not_yet":
         return False, "owner_acceptance"
+    stage = "owner_acceptance"
     for evidence in _wip_records(meta, "acceptance_evidence"):
-        if (not merge_evaluator._text(evidence.get("ref"))
+        if (not item.revision or not merge_evaluator._text(evidence.get("ref"))
                 or evidence.get("execution_id") != execution.id or evidence.get("task_revision") != item.revision
                 or (write and evidence.get("commit_sha") != head)):
             continue
         merge = evidence.get("merge_sha")
         if write and not merge_evaluator._sha(merge):
-            return False, "merge"
+            stage = "deployment" if stage == "deployment" else "merge"
+            continue
         # A write requires a positive deployment disposition, since older
         # owner contracts can require deployment in their prose alone.
         if write or item.requires_deployment or _requires_deployment(meta):
@@ -1228,15 +1297,22 @@ def _wip_shipment(item, execution, meta):
                     and merge_evaluator._text(evidence.get("deployment_ref"))):
                 return True, "complete"
             if (not item.requires_deployment and not _requires_deployment(meta)
-                    and evidence.get("deployment") == "not_required"):
+                    and evidence.get("deployment") == "not_required"
+                    and merge_evaluator._text(evidence.get("deployment_ref"))):
                 return True, "complete"
-            return False, "deployment"
+            stage = "deployment"
+            continue
         return True, "complete"
-    return False, "owner_acceptance"
+    return False, stage
 
 
 def _update_wip_stage(item, execution, meta):
+    if _legacy_wip_acceptance(meta):
+        item.stage = "legacy_acceptance"
+        return
     if execution is None or execution.repo_id != item.repo_id or execution.lifecycle_state not in EXECUTION_TERMINAL:
+        if meta and item.stage == "legacy_acceptance":
+            item.stage = "execution"
         return
     finalization = _json_record(execution.finalization_json)
     head = finalization.get("commit_sha")
@@ -1280,9 +1356,9 @@ def _reconcile_wip(db, run, frontier):
         frontier = {**frontier, "records": frontier["records"] + other["records"],
                     "roots": {**frontier["roots"], **other["roots"]}}
     for row in rows:
-        if row.execution_id:
-            meta, _ = _wip_card(row, frontier)
-            _update_wip_stage(row, db.get(EstateExecution, row.execution_id), meta)
+        meta, _ = _wip_card(row, frontier)
+        execution = db.get(EstateExecution, row.execution_id) if row.execution_id else None
+        _update_wip_stage(row, execution, meta)
     states = {(row.repo_id, row.task_id): row.state for row in rows if row.state != "complete"}
     cap = policy.cap
     db.commit()
@@ -1362,6 +1438,10 @@ def _development_inputs(frontier):
     return inventory, pull_requests
 
 
+def _wip_denial(run, reason):
+    return {"reason": reason, "run_id": run.id, "at": utcnow_naive().isoformat()}
+
+
 def _choose(frontier, run, plan=None):
     # Re-read owner outcomes even for tasks that no longer need dispatch.
     # Absence alone never resolves debt; the done card must be read explicitly.
@@ -1431,8 +1511,9 @@ def _choose(frontier, run, plan=None):
             chosen = record, verdict
             break
     _checkpoint(run, skipped=dict(list(skipped.items())[:40]))
-    if cap:
-        _checkpoint(run, wip_denials=dict(list(denials.items())[:40]))
+    if cap or "wip_denials" in (run.checkpoint or {}):
+        _checkpoint(run, wip_denials={ref: _wip_denial(run, reason)
+                                      for ref, reason in list(denials.items())[:40]} if at_cap else {})
     if chosen is None:
         return None
     record, verdict = chosen
@@ -1523,12 +1604,14 @@ def _ledger_put(run, task_ref, revision, kind, outcome, execution_id=None, *, de
     _checkpoint(run, ledger=ledger)
 
 
-def _prior_runs(db, scope, owner=None):
+def _prior_runs(db, scope, owner=None, *, for_wip=False):
     query = db.query(LazyUsageRun).filter(LazyUsageRun.state.in_(TERMINAL))
     if owner is not None:
         query = query.filter(LazyUsageRun.created_by == owner)
-    candidates = query.order_by(LazyUsageRun.started_at.desc()).limit(HISTORY_SCAN_ROWS).all()
-    return [old for old in candidates if set(old.repo_scope or []) & set(scope)][:HISTORY_RUNS]   # newest first
+    query = query.order_by(LazyUsageRun.started_at.desc())
+    candidates = query.all() if for_wip else query.limit(HISTORY_SCAN_ROWS).all()
+    matching = [old for old in candidates if set(old.repo_scope or []) & set(scope)]
+    return matching if for_wip else matching[:HISTORY_RUNS]   # newest first
 
 
 def _inherited_pr_visibility(db, scope, owner):
@@ -1548,10 +1631,10 @@ def _stamp(value):
         return None
 
 
-def _inherited_settlements(db, scope, owner=None):
+def _inherited_settlements(db, scope, owner=None, *, prior=None):
     """Tombstones (settled or superseded cards) from the recent runs, newest decision wins."""
     settled = {}
-    for old in reversed(_prior_runs(db, scope, owner)):
+    for old in reversed(_prior_runs(db, scope, owner) if prior is None else prior):
         cp = old.checkpoint or {}
         for key, entry in (cp.get("settled_reviews") or {}).items():
             if isinstance(entry, dict):
@@ -1560,11 +1643,13 @@ def _inherited_settlements(db, scope, owner=None):
             if isinstance(record, dict) and record.get("task_ref"):
                 settled[_task_key(record["task_ref"])] = {"at": record.get("at"), "status": "superseded",
                                                           "basis": "owner_supersession"}
+    if prior is not None:
+        return settled
     newest = sorted(settled, key=lambda k: settled[k].get("at") or "")[-SETTLED_MAX:]
     return {key: settled[key] for key in newest}
 
 
-def _inherited_history(db, scope, owner=None):
+def _inherited_history(db, scope, owner=None, *, for_wip=False):
     """Carry results and acceptance debt across activations (newest wins).
 
     Ledger entries only suppress re-dispatch of an unchanged revision inside the reuse
@@ -1576,7 +1661,7 @@ def _inherited_history(db, scope, owner=None):
     already reconciled). A tombstone newer than a debt's `opened_at` also removes it, so
     a card moved ready -> done cannot reappear from any copy.
     """
-    prior = _prior_runs(db, scope, owner)
+    prior = _prior_runs(db, scope, owner, for_wip=for_wip)
     ledger = {}
     in_scope = lambda ref: isinstance(ref, str) and ref.split(":", 1)[0] in scope
     for old in reversed(prior):
@@ -1594,7 +1679,7 @@ def _inherited_history(db, scope, owner=None):
         for repo in old.repo_scope or []:
             if repo in scope:
                 authority.setdefault(repo, old)
-    settled = _inherited_settlements(db, scope, owner)
+    settled = _inherited_settlements(db, scope, owner, prior=prior if for_wip else None)
     owed = {}
     for repo, old in authority.items():
         for debt in (old.checkpoint or {}).get("owed_reviews") or []:
@@ -1613,6 +1698,8 @@ def _inherited_history(db, scope, owner=None):
             if not debt.get("task_ref") and debt.get("task_id"):
                 # Pre-upgrade debts carry only a task_id: keep them rather than lose them silently.
                 owed.setdefault((debt["task_id"], _debt_gate(debt)), dict(debt))
+    if for_wip:
+        return ledger, list(owed.values())
     newest = sorted(ledger, key=lambda r: ledger[r].get("at") or "")[-LEDGER_MAX:]
     return {ref: ledger[ref] for ref in newest}, list(owed.values())
 
@@ -2703,7 +2790,8 @@ def advance(db, run_id):
         wip_item, denial = _reserve_wip(db, run, record, meta, revision, frontier)
         if denial:
             _checkpoint(run, phase="idle",
-                        wip_denials={**run.checkpoint.get("wip_denials", {}), record["ref"]: denial})
+                        wip_denials={**run.checkpoint.get("wip_denials", {}),
+                                     record["ref"]: _wip_denial(run, denial)})
             return _park(db, run, denial)
         # The coordinator's decomposition/next_action stay checkpointed as
         # untrusted advisory evidence only (Sol review P1: never inject
