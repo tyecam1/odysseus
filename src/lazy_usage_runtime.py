@@ -20,10 +20,10 @@ from pathlib import Path
 
 from sqlalchemy.exc import IntegrityError
 
-from core.database import EstateExecution, LazyUsageRun, ParkLease, utcnow_naive
+from core.database import EstateExecution, LazyUsageRun, ParkLease, RoutingDecision, utcnow_naive
 from scripts import agentic_portfolio as portfolio
 from src import estate_router, estate_write_lane, lazy_usage_development as development, park_lease_ops, zotero_snapshot
-from src import merge_evaluation_stage, merge_evaluator
+from src import fix_rounds, merge_evaluation_stage, merge_evaluator
 from src.delegation_preflight import delegation_preflight
 from src import lazy_usage_coordinator as coordinator
 from src.estate_worker_client import WorkerTransportError, call_worker
@@ -224,6 +224,8 @@ def activate_run(db, owner, repo_scope=None, budget_overrides=None, coordinator=
                                    "next_action": "refresh_frontier",
                                    **_advisor_start(db, budgets, ledger, owner),
                                    **({"coordinator": coordinator} if coordinator and coordinator.get("enabled") else {})})
+    if set(scope) & fix_rounds.REPOS and budgets["max_paid_calls"]:
+        _request_merge_evaluation(run, "activation")
     db.add(run)
     try:
         db.commit()
@@ -381,6 +383,8 @@ def _digest(frontier):
 
 
 def _contract(frontier, record):
+    if record["ref"] in frontier.get("fix_round_contracts", {}):
+        return frontier["fix_round_contracts"][record["ref"]]
     rid, bucket, name = portfolio.parse_ref(record["ref"])
     queue = portfolio.queue_path(frontier["roots"][rid], Path(portfolio.LAYOUT[rid][0]))
     metadata, body = portfolio.split_card(portfolio.read_card(queue, bucket, name))
@@ -498,7 +502,8 @@ def _task(record, meta, body, kind=None):
     # The contract is loaded only for a selected task and stays in memory.
     rid, bucket, name = portfolio.parse_ref(record["ref"])
     contract_path = str(Path(portfolio.LAYOUT[rid][0]) / bucket / name)
-    objective = (f"Execute the owning task {record['ref']} ({contract_path}) under {INITIALIZER}. "
+    contract = "the ledger fix-round card below" if record.get("fix_round_id") else contract_path
+    objective = (f"Execute the owning task {record['ref']} ({contract}) under {INITIALIZER}. "
                  "Read AGENTS.md and the task contract; preserve protected gates and owner authority. "
                  "Use deterministic checks and independent verification as required. "
                  "Reconcile the owning task only with its acceptance evidence; do not claim shipment "
@@ -878,7 +883,7 @@ def _ordered(frontier, plan=None):
     # Advisory order breaks ties within the owner queue and its priority.
     rows = sorted(frontier["records"], key=lambda r: (
         portfolio.RANK[r["bucket"]], portfolio.PRIORITY.get(str(r.get("priority", "")).lower(), 9),
-        rank.get(r["ref"], len(rank)), r["ref"]))
+        not r.get("fix_round_id"), rank.get(r["ref"], len(rank)), r["ref"]))
     return [r for r in rows if r["bucket"] not in {"inbox", "blocked", "blocked-human"}
             and str(r.get("status", "")).lower() not in TASK_TERMINAL]
 
@@ -1043,6 +1048,8 @@ def _ledger_put(run, task_ref, revision, kind, outcome, execution_id=None, *, de
         ledger[task_ref]["zotero_snapshot"] = provenance
     if delivery_sha:
         ledger[task_ref].update(delivery_sha=delivery_sha, author_provider=author, run_id=run.id)
+        if run.checkpoint.get("dispatch_fix_round"):
+            ledger[task_ref]["fix_round"] = run.checkpoint["dispatch_fix_round"]
     if len(ledger) > LEDGER_MAX:
         for ref in sorted(ledger, key=lambda r: ledger[r].get("at") or "")[:len(ledger) - LEDGER_MAX]:
             del ledger[ref]
@@ -1453,25 +1460,194 @@ def request_merge_sweep(db, run_id, owner, sweep_id):
 
 def _merge_cards(repo_scope, ledger, run_id):
     frontier = refresh_frontier(repo_scope)
-    deliveries = {_task_key(ref): entry for ref, entry in ledger.items() if entry.get("delivery_sha")}
+    delivered = sorted(((ref, entry) for ref, entry in ledger.items() if entry.get("delivery_sha")),
+                       key=lambda item: item[1].get("at", ""))
+    deliveries = {_task_key((entry.get("fix_round") or {}).get("parent_ref", ref)): entry for ref, entry in delivered}
     refs = {record["ref"] for record in frontier["records"]}
     active_keys = {_task_key(ref) for ref in refs}
-    refs.update(ref for ref, entry in ledger.items() if entry.get("delivery_sha") and
-                _task_key(ref) not in active_keys)
+    for ref, entry in delivered:
+        parent = (entry.get("fix_round") or {}).get("parent_ref", ref)
+        if _task_key(parent) not in active_keys:
+            refs.add(parent)
     cards = {}
     for ref in sorted(refs):
         repo_id = ref.split(":", 1)[0]
         if repo_id not in repo_scope:
             continue
         card = _card_meta({"task_ref": ref, "repo_id": repo_id}, frontier)
+        card = {**card, "_fix_parent_revision": card_revision(card, "")}
         delivery = deliveries.get(_task_key(ref))
         if delivery:
             card = {**card, "delivery_sha": delivery["delivery_sha"],
                     "current_delivery": delivery.get("run_id") == run_id,
                     "author_provider": delivery.get("author_provider")}
+            if delivery.get("fix_round"):
+                card.setdefault("linked_pr", delivery["fix_round"]["pull_request"])
         if card.get("linked_pr") or card.get("pull_request_url") or delivery:
             cards.setdefault(repo_id, {})[ref] = card
     return cards
+
+
+class _ResidualDecisionPending(Exception):
+    pass
+
+
+def _convert_fix(db, run_id, stage_id, repo_id, pr, ref, card, review, outcome, merge_eligibility):
+    evidence = fix_rounds.packet(repo_id, pr, review, outcome)
+    if evidence is None:
+        return fix_rounds.park(outcome, "sol_residuals_or_diff_unusable")
+    prefix, judge_id = fix_rounds.identifiers(evidence)
+    packet_digest = fix_rounds._hash(evidence["residuals"], evidence["files"])
+    host, qualified = estate_router.current_host_id(), False
+    if host and db.get(RoutingDecision, judge_id) is None:
+        qualified = estate_router.provider_allows_dispatch("claude").get("allowed") and any(
+            worker["host_id"] == host and worker["eligible"] and "claude" in worker["qualified_executors"]
+            for worker in estate_router.eligible_hosts(repo_id)
+        )
+    run = _load(db, run_id)
+    row = db.get(RoutingDecision, judge_id)
+    if row is not None:
+        stored = fix_rounds.record_data(row)
+        opened = _stamp(stored["opened_at"])
+        running = row.status == "running" and opened and (utcnow_naive() - opened).total_seconds() < fix_rounds.JUDGE_TIMEOUT + 30
+        db.commit()
+        if running:
+            raise _ResidualDecisionPending
+        if stored["owner"] != run.created_by or row.status == "fix_superseded":
+            return fix_rounds.park(outcome, "residual_judge_scope_unavailable", judge_attempt_id=judge_id)
+        if stored["packet_digest"] != packet_digest:
+            return fix_rounds.park(outcome, "residual_evidence_changed", judge_attempt_id=judge_id)
+        cached = stored.get("outcome")
+        if cached and cached["action"] == "MERGE" and merge_eligibility["action"] != "MERGE":
+            return fix_rounds.park(outcome, merge_eligibility["reason"], judge_id=judge_id)
+        if cached:
+            return {**cached, "suite_run_id": outcome["suite_run_id"]}
+        return fix_rounds.park(outcome, "residual_judge_result_unavailable", judge_attempt_id=judge_id)
+
+    budgets, counters = _effective_budgets(run), run.counters or {}
+    timeout = min(fix_rounds.JUDGE_TIMEOUT, budgets["max_seconds"] - (utcnow_naive() - run.started_at).total_seconds())
+    if (not qualified or
+            any(os.environ.get(key) for key in ("ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL"))):
+        db.commit()
+        return fix_rounds.park(outcome, "residual_judge_route_unavailable")
+    if (run.state not in {"running", "requested"} or (run.checkpoint or {}).get("phase") != "idle" or
+            stage_id not in (run.checkpoint or {}).get("merge_evaluation_pending", []) or
+            _budget_reason(run) or timeout < 1 or any((run.checkpoint or {}).get(key) for key in (
+                "usage_accounting_pending", "in_flight_execution_id", "lease_release_debt", "lease")) or
+            counters.get("tokens_measured", 0) + counters.get("tokens_assumed", 0) +
+            coordinator.COORDINATOR_TOKEN_ESTIMATE > budgets["max_tokens"]):
+        db.commit()
+        return fix_rounds.park(outcome, "residual_judge_activation_or_budget_unavailable")
+
+    data = {key: value for key, value in evidence.items() if key not in {"files", "residuals"}}
+    data.update(reason="residual_judge_running", owner=run.created_by, task_ref=ref,
+                parent_revision=card.get("_fix_parent_revision"),
+                opened_at=fix_rounds.created_at(), packet_digest=packet_digest)
+    row = RoutingDecision(id=judge_id, task_class=fix_rounds.TASK_CLASS, host_id=host,
+                          executor="claude", model_alias="opus", status="running", escalation_reason=json.dumps(data))
+    db.add(row)
+    _charge(run, paid_calls=1, tool_calls=1, tokens_assumed=coordinator.COORDINATOR_TOKEN_ESTIMATE)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return fix_rounds.park(outcome, "residual_judge_already_claimed", judge_attempt_id=judge_id)
+
+    try:
+        result = estate_router.execute_claude(fix_rounds.prompt(evidence), timeout=timeout, role="opus")
+    except Exception:
+        result = {}
+    answer = fix_rounds.verdict(result, evidence)
+    run = _load(db, run_id)
+    row = db.get(RoutingDecision, judge_id)
+    if result:
+        coordinator._meter_tokens(run, result, reserved=True)
+    row.concrete_model = result["concrete_model"] if answer else None
+    if answer is None:
+        converted = fix_rounds.park(outcome, "residual_judge_unavailable_or_unreadable", judge_attempt_id=judge_id)
+    else:
+        if answer != "ambiguous" and run.state in {"running", "requested"}:
+            fix_rounds.supersede_ready(db, prefix, judge_id)
+        converted = fix_rounds.resolve(evidence, outcome, merge_eligibility, judge_id=judge_id,
+                                       judge_model=row.concrete_model, answer=answer,
+                                       rounds=fix_rounds.rounds_used(db, prefix))
+        if run.state not in {"running", "requested"}:
+            converted = fix_rounds.park(outcome, "activation_paused_or_stopped", judge_id=judge_id,
+                                        judge_model=row.concrete_model, judge_verdict=answer)
+        elif converted["action"] == "FIX" and (not _allowed_paths(card) or
+                                                  str(card.get("status", "")).lower() in TASK_TERMINAL or
+                                                  _classify({"bucket": "ready", "repo_id": repo_id}, card) != "implementation"):
+            converted = fix_rounds.park(outcome, "fix_parent_write_scope_unavailable", judge_id=judge_id,
+                                        judge_model=row.concrete_model, judge_verdict=answer)
+        elif converted["action"] == "FIX" and fix_rounds.dispatched_for_head(db, prefix, pr["head_sha"]):
+            converted = fix_rounds.park(outcome, "fix_round_already_dispatched_for_head", judge_id=judge_id,
+                                        judge_model=row.concrete_model, judge_verdict=answer)
+
+    row.status = {"FIX": "fix_ready", "MERGE": "complete", "OWNER_TAP": "owner_tap", "PARK": "parked"}[converted["action"]]
+    if row.status == "fix_ready":
+        data["residuals"] = evidence["residuals"]
+    row.escalation_reason = json.dumps({**data, "reason": converted["reason"], "outcome": converted})
+    db.commit()
+    return converted
+
+
+def _fix_round_frontier(db, run, frontier):
+    records, contracts = list(frontier["records"]), {}
+    for row, data in fix_rounds.records(db, run.created_by, "fix_ready"):
+        if data["repo_id"] not in run.repo_scope:
+            continue
+        parent = _card_meta({"task_ref": data["task_ref"], "repo_id": data["repo_id"]}, frontier)
+        if card_revision(parent, "") != data["parent_revision"]:
+            continue
+        record, contract = fix_rounds.build_card(row, data, parent)
+        records.append(record)
+        contracts[record["ref"]] = contract
+    return {**frontier, "records": records, "fix_round_contracts": contracts}
+
+
+def _fix_dispatch_evidence(db, run, judge_id):
+    row = db.get(RoutingDecision, judge_id)
+    if row is None or row.status != "fix_ready":
+        return None
+    data = fix_rounds.record_data(row)
+    if data["owner"] != run.created_by:
+        return None
+    repo_id, ref = data["repo_id"], data["task_ref"]
+    ledger = (run.checkpoint or {}).get("ledger") or {}
+    card = _merge_cards([repo_id], ledger, run.id).get(repo_id, {}).get(ref, {})
+    if card.get("_fix_parent_revision") != data["parent_revision"]:
+        return None
+    stage = merge_evaluation_stage
+    endpoint = f"repos/{data['repository']}/pulls/{data['pull_request']}"
+    deadline = stage.monotonic() + stage.READ_BUDGET_SECONDS
+    try:
+        pr = stage._snapshot(stage._get(endpoint, deadline))
+        if pr.get("head_sha") != data["head_sha"] or pr.get("state") != "open":
+            return None
+        pr = stage._observe_files(pr, endpoint, deadline, stage._get)
+    except stage.ObservationError:
+        return None
+    now = datetime.now(timezone.utc)
+    outcome = merge_evaluator.evaluate(repo_id, pr, card, merge_evaluator.load_policy(), now=now, family=_family,
+                                       residual_hook=True)
+    if outcome["action"] != "FIX" or outcome["review_verdict_id"] != data["review_verdict_id"]:
+        return None
+    review = merge_evaluator.current_review(card, pr["head_sha"], now)
+    evidence = fix_rounds.packet(repo_id, pr, review, outcome)
+    if evidence and fix_rounds._hash(evidence["residuals"], evidence["files"]) == data["packet_digest"]:
+        return data
+    return None
+
+
+def _defer_fix_dispatch(db, run, ref, revision, reason, *, release=False):
+    run = _load(db, run.id)
+    if release:
+        _release_owned_lease(db, run)
+    if run.state != "running":
+        return _save(db, run, phase="idle")
+    attempted = {**run.checkpoint.get("attempted", {}), ref: revision}
+    skipped = {**run.checkpoint.get("skipped", {}), ref: reason}
+    return _save(db, run, phase="idle", attempted=attempted, skipped=skipped)
 
 
 def _observe_merge_evaluation(db):
@@ -1489,9 +1665,17 @@ def _observe_merge_evaluation(db):
     db.commit()
     try:
         cards = _merge_cards(repo_scope, ledger, run_id)
-        batch = merge_evaluation_stage.evaluate_batch(repo_scope, cards, merge_evaluator.load_policy(), family=_family)
+        def convert(*args):
+            return _convert_fix(db, run_id, stage_id, *args)
+
+        batch = merge_evaluation_stage.evaluate_batch(repo_scope, cards, merge_evaluator.load_policy(), family=_family,
+                                                      convert_fix=convert)
+    except _ResidualDecisionPending:
+        db.rollback()
+        return
     except Exception:
-        log.exception("C1 merge evaluation could not read its inputs")
+        db.rollback()
+        log.exception("Merge evaluation could not read its inputs")
         batch = {"mode": "dry-run", "at": utcnow_naive().isoformat() + "+00:00",
                  "events": [{"repo_id": repo_id, **merge_evaluator.decision("PARK", "evaluation_inputs_unavailable")}
                             for repo_id in repo_scope]}
@@ -1727,6 +1911,8 @@ def _observe(db, run):
     commit_sha = None
     if finalization and finalization.get("committed") and not fin_failed and not scope_failed:
         commit_sha = finalization.get("commit_sha")
+    if commit_sha and cp["repo_id"] in fix_rounds.REPOS:
+        _request_merge_evaluation(run, "delivery:" + execution_id)
     _ledger_put(run, task_ref, revision, kind, outcome, execution_id, delivery_sha=commit_sha,
                 author=base["author_provider"])
     stages_map = dict(run.checkpoint.get("stages") or {})
@@ -1893,7 +2079,7 @@ def advance(db, run_id):
           claim_until=(utcnow_naive() + timedelta(seconds=RECHECK_SECONDS)).isoformat())
     try:
         _recover_orphan_leases(db, run)
-        frontier = refresh_frontier(run.repo_scope)
+        frontier = _fix_round_frontier(db, run, refresh_frontier(run.repo_scope))
         digest = _digest(frontier)
         _save(db, run, last_frontier_digest=digest)
         # Opt-in bounded cognitive step: one advisory plan per unchanged
@@ -1946,6 +2132,10 @@ def advance(db, run_id):
             return _finish(db, run, "budget_exhausted", reason) if reason else _park(
                 db, run, "no eligible frontier; recheck on frontier, authority or provider change")
         record, meta, task, write, host, provider, revision, kind, scope = chosen
+        judge_id = record.get("fix_round_id")
+        fix = _fix_dispatch_evidence(db, run, judge_id) if judge_id else None
+        if judge_id and fix is None:
+            return _defer_fix_dispatch(db, run, record["ref"], revision, "fix_round_evidence_unavailable")
         refresh_owner_ledger(db, run.created_by)            # the ledger as it is NOW, not as it was at the top of this advance
         if (meta.get("approval_required") is True and kind in ("implementation", "evidence")      # the classes an approval unlocks
                 and not _approval_valid(meta, record["repo_id"])):
@@ -1960,6 +2150,7 @@ def advance(db, run_id):
               task_ref=record["ref"], repo_id=record["repo_id"],
               task_revision=revision, task_kind=kind,
               dispatch_provider=provider, dispatch_write=write, write_scope=scope,
+              dispatch_fix_round={"parent_ref": fix["task_ref"], "pull_request": fix["pull_request"]} if fix else None,
               dispatch_zotero_snapshot=task.get("zotero_snapshot"),
               task_title=str(meta.get("title") or "")[:60],
               dispatch_approval_scope=approval_scope(meta) if kind == "reconnaissance" else None,
@@ -1974,11 +2165,15 @@ def advance(db, run_id):
             branch = "task/lazyusage-" + run.id + "-" + hashlib.sha256(record["ref"].encode()).hexdigest()[:10]
             _charge(run, tool_calls=1)
             db.commit()
-            lease = park_lease_ops.park_with_worktree(record["repo_id"], host, branch, session_id=run.id)
+            lease = park_lease_ops.park_with_worktree(record["repo_id"], host, branch, session_id=run.id,
+                                                     **({"base_ref": fix["head_sha"]} if fix else {}))
             run = _load(db, run.id)
             _save(db, run, lease={k: lease[k] for k in ("lease_id", "repo_id", "host_id")})
             if run.state != "running":
                 return _stop(db, run) if run.state in {"stop_requested", "stopping"} else _save(db, run, phase="idle")
+            if fix and lease.get("head_sha") != fix["head_sha"]:
+                return _defer_fix_dispatch(db, run, record["ref"], revision, "fix_round_worktree_head_mismatch",
+                                           release=True)
         _charge(run, tool_calls=1)
         _save(db, run, next_action="delegation_preflight")
         preflight = delegation_preflight([{
@@ -1998,6 +2193,9 @@ def advance(db, run_id):
             _checkpoint(run, phase="idle")
             _release_owned_lease(db, run)
             return _park(db, run, "delegation preflight has no qualified route")
+        if fix and _fix_dispatch_evidence(db, run, judge_id) is None:
+            return _defer_fix_dispatch(db, run, record["ref"], revision,
+                                       "fix_round_evidence_changed_during_preparation", release=True)
         run = _load(db, run.id)
         reason = _budget_reason(run)
         if not reason and _token_headroom_exhausted(run, provider, write):
@@ -2024,6 +2222,13 @@ def advance(db, run_id):
         if (run.checkpoint or {}).get("usage_block"):
             _checkpoint(run, usage_block=None)
         execution_id = str(uuid.uuid4())
+        if fix:
+            row = db.get(RoutingDecision, judge_id)
+            if row is None or row.status != "fix_ready":
+                _release_owned_lease(db, run)
+                return _save(db, run, phase="idle")
+            row.status = "fix_dispatched"
+            row.escalation_reason = json.dumps({**fix, "execution_id": execution_id})
         # Charge BEFORE dispatch, preserving spent calls across crashes.
         _charge(run, tool_calls=1, paid_calls=int(provider is not None))
         _save(db, run, phase="dispatching", in_flight_execution_id=execution_id, next_action="observe")
@@ -2043,6 +2248,9 @@ def advance(db, run_id):
             actual_id = result.get("execution_id")
             if actual_id:
                 return _save(db, run, phase="observing", in_flight_execution_id=actual_id)
+            if fix:
+                row = db.get(RoutingDecision, judge_id)
+                row.status, row.escalation_reason = "fix_ready", json.dumps(fix)
             # Positive admission refusal: the reserved id was never launched.
             _quota_debt(run, result)
             _failure(run, str(result.get("error_code") or "admission_refused"),

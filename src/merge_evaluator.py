@@ -96,7 +96,15 @@ def _record_id(value):
     return isinstance(value, str) and RECORD_ID.fullmatch(value) is not None
 
 
-def evaluate(repo_id, pr, card, policy, *, now, family):
+def current_review(card, head, now):
+    return _latest(_evidence(card.get("review_evidence"), head), now)[0]
+
+
+def sol_model(provider):
+    return isinstance(provider, str) and re.fullmatch(r"gpt-[0-9]+(?:\.[0-9]+)?-sol(?:-[a-z0-9.-]+)?", provider.lower())
+
+
+def evaluate(repo_id, pr, card, policy, *, now, family, residual_hook=False, redundant_review_id=None):
     """Evaluate one owner-card evidence chain against a current GitHub PR observation.
 
     The worker result, a historical approval and a green check on another
@@ -164,19 +172,23 @@ def evaluate(repo_id, pr, card, policy, *, now, family):
         return decision("PARK", "suite_not_green")
     citations = {"suite_run_id": suite["suite_run_id"]}
 
-    reviews = _evidence(card.get("review_evidence"), head)
-    review, _ = _latest(reviews, now)
+    review = current_review(card, head, now)
     author = family(card["author_provider"]) if _text(card.get("author_provider")) else None
     reviewer = family(review.get("reviewer_provider")) if review else None
+    verdict = review.get("verdict") if review else None
+    changes_required = isinstance(verdict, str) and verdict.upper() == "CHANGES_REQUIRED"
+    # The C2 path requires an independent Opus decision before acting on a
+    # Codex author and Sol reviewer. A direct APPROVE still needs independence here.
+    awaiting_opus = (residual_hook and repo_id in {"odysseus", "misumi"} and changes_required and
+                     reviewer == "openai" and sol_model(review.get("reviewer_provider")))
     if (not review or not _record_id(review.get("review_verdict_id")) or
             not all(_text(review.get(key)) for key in ("ref", "reviewer_provider")) or
-            not author or not reviewer or author == reviewer):
+            not author or not reviewer or author == reviewer and not awaiting_opus):
         return decision("PARK", "independent_review_missing_or_unbound", **citations)
     citations.update(review_verdict_id=review["review_verdict_id"], judge_id=None)
-    verdict = review.get("verdict")
-    if isinstance(verdict, str) and verdict.upper() == "CHANGES_REQUIRED":
+    if changes_required and redundant_review_id != review["review_verdict_id"]:
         return decision("FIX", "review_changes_required", **citations)
-    if not isinstance(verdict, str) or verdict.upper() != "APPROVE":
+    if not changes_required and (not isinstance(verdict, str) or verdict.upper() != "APPROVE"):
         return decision("PARK", "review_verdict_unclear", **citations)
 
     if not scope_verified:

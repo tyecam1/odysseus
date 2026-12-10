@@ -116,7 +116,7 @@ _STOPWORDS = frozenset("a an the and or of to for with on in at by from build ad
                        "approve approval approvals work item card update implement implementation".split())
 _PRIORITY = {"critical": 0, "high": 1, "medium": 2, "normal": 3, "low": 4}
 _ITEM_STATES = frozenset({"queued", "open", "answered", "withdrawn", "parked"})
-_ITEM_KINDS = frozenset({"approval", "delegation"})
+_ITEM_KINDS = frozenset({"approval", "delegation", "fix_round_limit"})
 
 
 # ---------------------------------------------------------------- text hygiene and the fifteen-second check
@@ -1266,7 +1266,7 @@ def _cycle_locked(owner, channel, state_path, clock, gather, author, parse, appl
         if attempts >= MAX_PACKAGES_PER_CYCLE or interrupt_allowed(state, clock()):
             break                                           # every authoring attempt counts, so a failing author cannot stall the cycle
         cand_ = candidates[item["id"]]
-        repo = str(cand_.get("task_ref") or "").split(":", 1)[0] if cand_.get("kind") == "approval" else ""
+        repo = str(cand_.get("task_ref") or "").split(":", 1)[0] if cand_.get("kind") in {"approval", "fix_round_limit"} else ""
         route = (channel.get("routes") or {}).get(repo)
         if held_topic and (route or channel["url"]) == held_topic:
             continue
@@ -1347,6 +1347,13 @@ def _package(cand: dict, item: dict, author: Callable, state: dict) -> Optional[
     """The message for an item. Identity (name, card line, title) is built by code from the card's verified facts; the
     author, a model, words only the explanation, and if it fails the plain fallback is used."""
     taken = {i.get("name") for i in state["items"].values() if i.get("state") == "open" and i is not item}
+    if cand["kind"] == "fix_round_limit":
+        name = short_name(cand["title"], taken, item["id"])
+        detail = "Two fix rounds are recorded and Opus found more work. Review the remaining changes in the repository."
+        item.update(name=name, card_line=cand["title"], detail=detail, protected=True)
+        label = assign_label(state, item)
+        return (f"Review {label}: {name}",
+                f"{cand['title']}\n{detail}\nReply ‘no {label}’ to dismiss this notice.")
     if cand["kind"] == "delegation":
         item.update(name="advisor approvals", card_line=DELEGATION_CARD_LINE,
                     detail="Routine, low and medium risk agent work inside your repositories would be approved by an Opus advisor "
