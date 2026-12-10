@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -20,7 +21,7 @@ from tests.helpers.sqlite_db import make_temp_sqlite
 
 clear_fake_database_modules()
 import core.database as cdb
-from core.database import EstateExecution, LazyUsageRun, ParkLease, utcnow_naive
+from core.database import EstateExecution, LazyUsageChild, LazyUsageRun, ParkLease, utcnow_naive
 from src import estate_router, estate_write_lane as lane, lazy_usage_runtime as rt, park_lease_ops
 from routes.lazy_usage_routes import setup_lazy_usage_routes
 from tests.helpers.fake_worker import FakeWorker
@@ -52,12 +53,14 @@ def fail_dispatch(*args, **kwargs):
 
 @pytest.fixture
 def frontier(tmp_path, monkeypatch):
-    root = tmp_path / "odysseus"
-    queue = root / "automation/review/agent-tasks/ready"
-    queue.mkdir(parents=True)
     records = []
+    roots = {"odysseus": tmp_path / "odysseus"}
+    (roots["odysseus"] / rt.portfolio.LAYOUT["odysseus"][0] / "ready").mkdir(parents=True)
 
-    def add(name="a", write=False, **meta):
+    def add(name="a", write=False, repo="odysseus", **meta):
+        root = roots.setdefault(repo, tmp_path / repo)
+        queue = root / rt.portfolio.LAYOUT[repo][0] / "ready"
+        queue.mkdir(parents=True, exist_ok=True)
         metadata = {"task_id": name, "title": name, "status": "ready", "priority": "high",
                     "execution_mode": "implementation" if write else "read-only",
                     # An implementation must name where its output lands.
@@ -65,13 +68,13 @@ def frontier(tmp_path, monkeypatch):
         import yaml
         (queue / (name + ".md")).write_text("---\n" + yaml.safe_dump(metadata) +
                                            "---\nRun the bounded owning task.\n")
-        record = {"ref": "odysseus:ready/" + name + ".md", "repo_id": "odysseus", "bucket": "ready",
+        record = {"ref": f"{repo}:ready/{name}.md", "repo_id": repo, "bucket": "ready",
                   "task_id": name, "status": "ready", "priority": "high", "eligible": "unverified"}
         records.append(record)
         return record
 
     monkeypatch.setattr(rt, "refresh_frontier", lambda scope: {
-        "roots": {"odysseus": root}, "records": list(records), "unavailable": {},
+        "roots": dict(roots), "records": list(records), "unavailable": {},
         "counts": {"odysseus": {"ready": len(records)}}, "warnings": []})
     monkeypatch.setattr(estate_router, "resolve_route", lambda *a, **kw: {
         "ok": False, "route": {"host": LAB, "executor": "none", "model_alias": "code-strong"},
@@ -1095,6 +1098,364 @@ def _finish_wip_card(task, records, **changes):
     records.remove(task)
     _edit_wip_card(done, status="done", **changes)
     return done
+
+
+def _start_parallel(db, **overrides):
+    return rt.activate_run(db, "operator", ["odysseus", "obsidian-phd"], overrides,
+                           max_active_work_items_per_operator=2, max_concurrent_executions=2)["id"]
+
+
+@pytest.fixture
+def parallel_frontier(frontier, monkeypatch):
+    monkeypatch.setattr(estate_router, "owns_advisory_on_lab", lambda host: host == LAB)
+    monkeypatch.setattr(rt, "_usage_block", lambda *_: None)
+    monkeypatch.setattr(estate_router, "resolve_route", lambda *args, **kwargs: {
+        "route": {"host": LAB, "executor": "none", "model_alias": "code-strong"},
+        "hosts_checked": [{"host_id": LAB, "qualified_executors": ["codex", "codex-write", "claude", "glm-flash"]}],
+    })
+    return frontier
+
+
+def test_parallel_requires_explicit_owner_and_wip_cap(db, frontier):
+    start = "/api/lazy-usage/start"
+    request = {"max_concurrent_executions": 2}
+    assert client(["estate:execute"], "api-token").post(start, json=request).status_code == 403
+    owner = client(["estate:execute"])
+    assert owner.post(start, json=request).status_code == 409
+    assert owner.post(start, json={"max_concurrent_executions": 3}).status_code == 422
+    response = owner.post(start, json={**request, "max_active_work_items_per_operator": 2})
+    assert response.status_code == 200
+    status = client(["estate:read"]).get("/api/lazy-usage/status").json()
+    assert status["max_concurrent_executions"] == status["wip"]["cap"] == 2
+    assert status["in_flight_execution_ids"] == []
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux advisory ownership")
+@pytest.mark.parametrize("slots", [1, 2])
+def test_parallel_canary_overlaps_owned_advisories_and_settles_both(
+        db, parallel_frontier, monkeypatch, slots, record_property):
+    add, _ = parallel_frontier
+    first = add("first", repo="obsidian-phd", executor="claude_subscription")
+    second = add("second")
+    third = add("third")
+    ready, release = ([threading.Event(), threading.Event()] for _ in range(2))
+    intervals, execution_ids = {}, {}
+
+    def dispatch(task):
+        index = int(task["repo"] == "odysseus")
+        advisory = task["_advisory_dispatch"]
+        execution_ids[index] = advisory.execution_id
+        if slots == 2:
+            assert task["placement"] == {"requested_host": LAB}
+            assert task["routing"]["paid_provider"] == ("claude" if index == 0 else "codex")
+        claim = (advisory.execution_id, advisory.start(LAB))
+        program = "import sys; print('started', flush=True); sys.stdin.readline()"
+        with estate_router._spawn_advisory_backend(
+            [sys.executable, "-c", program], claim=claim, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            text=True, start_new_session=True,
+        ) as process:
+            assert process.stdout.readline().strip() == "started"
+            start = time.monotonic()
+            ready[index].set()
+            try:
+                assert release[index].wait(10)
+            finally:
+                process.communicate(input="\n", timeout=5)
+            intervals[index] = (start, time.monotonic())
+        advisory.acknowledged = True
+        if index == 0:
+            return read_result()
+        return {"ok": False, "executed": False, "execution": {"error": "fixture refusal"}}
+
+    monkeypatch.setattr(estate_router, "run_task", dispatch)
+    run_id = rt.activate_run(db, "operator", ["obsidian-phd", "odysseus"], {"max_paid_calls": 3},
+                             max_active_work_items_per_operator=2, max_concurrent_executions=slots)["id"]
+
+    def advance():
+        with cdb.SessionLocal() as other:
+            return rt.advance(other, run_id)
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            first_tick = workers.submit(advance)
+            try:
+                assert ready[0].wait(5)
+                if slots == 1:
+                    assert advance()["in_flight_execution_ids"] == [execution_ids[0]]
+                    release[0].set()
+                    first_tick.result(8)
+                second_tick = workers.submit(advance)
+                assert ready[1].wait(5)
+                occupied = advance()
+                assert set(occupied["in_flight_execution_ids"]) == (
+                    set(execution_ids.values()) if slots == 2 else {execution_ids[1]})
+                assert occupied["usage"]["dispatches"] == 2
+                assert rt.wip_status(db, "operator")["active_items"] == 2
+                if slots == 2:
+                    release[1].set()
+                    second_tick.result(8)
+                    # A failed sibling leaves the successful live sibling
+                    # alone, and a free worker cannot open a third card.
+                    waiting = advance()
+                    assert waiting["in_flight_execution_ids"] == [execution_ids[0]]
+                    assert waiting["checkpoint"]["skipped"][third["ref"]] == "max_active_work_items_per_operator"
+            finally:
+                for event in release:
+                    event.set()
+    finally:
+        for event in release:
+            event.set()
+
+    db.expire_all()
+    settled = advance()
+    assert not settled["in_flight_execution_ids"]
+    assert settled["usage"]["dispatches"] == 2
+    assert settled["usage"]["tokens_assumed"] == 2 * rt.UNMEASURED_TOKEN_ESTIMATE
+    assert settled["checkpoint"]["ledger"][first["ref"]]["outcome"] == "advisory_complete"
+    assert settled["checkpoint"]["ledger"][second["ref"]]["outcome"] == "failed"
+    assert len(set(execution_ids.values())) == 2
+    assert (intervals[1][0] < intervals[0][1]) == (slots == 2)
+    record_property("child_intervals_seconds", json.dumps([
+        {"execution_id": execution_ids[index], "start": round(start - intervals[0][0], 6),
+         "end": round(end - intervals[0][0], 6)}
+        for index, (start, end) in sorted(intervals.items())
+    ]))
+    if slots == 2:
+        assert db.query(LazyUsageChild).filter(LazyUsageChild.settled_at.isnot(None)).count() == 2
+
+
+@pytest.mark.parametrize("reason", ["advisory_ownership_unavailable", "provider_pool_in_flight",
+                                  "dependency_in_flight", "host_capacity_in_flight", "max_tokens_reserved",
+                                  "provider_usage_window", "claude_advisory_requires_self_contained_input"])
+def test_parallel_denies_ineligible_second_slot(db, parallel_frontier, monkeypatch, reason):
+    add, _ = parallel_frontier
+    add("first", repo="obsidian-phd", executor="claude_subscription")
+    use_claude = reason in {"provider_pool_in_flight", "claude_advisory_requires_self_contained_input"}
+    second = add("second", executor="claude_subscription" if use_claude else "codex",
+                 depends_on=["first"] if reason == "dependency_in_flight" else [],
+                 requires_gpu=reason == "host_capacity_in_flight",
+                 inputs=["fixture.txt"] if reason == "claude_advisory_requires_self_contained_input" else [])
+    execution_ids = []
+
+    def lose_response(db, run, execution_id, task, provider, dispatch):
+        execution_ids.append(execution_id)
+        raise OSError("simulated crash after durable reservation")
+
+    monkeypatch.setattr(rt, "_dispatch_advisory", lose_response)
+    run_id = _start_parallel(db, **({"max_tokens": 2 * rt.UNMEASURED_TOKEN_ESTIMATE - 1}
+                                    if reason == "max_tokens_reserved" else {}))
+    admitted, = rt.advance(db, run_id)["in_flight_execution_ids"]
+    if reason == "advisory_ownership_unavailable":
+        monkeypatch.setattr(estate_router, "owns_advisory_on_lab", lambda host: False)
+    if reason == "provider_usage_window":
+        monkeypatch.setattr(rt, "_usage_block", lambda provider, write: (
+            {"why": "fixture provider-stated weekly limit"} if provider == "codex" else None))
+    with cdb.SessionLocal() as restarted:
+        view = rt.advance(restarted, run_id)
+        assert view["checkpoint"]["skipped"][second["ref"]] == reason
+        assert view["in_flight_execution_ids"] == execution_ids == [admitted]
+        assert view["usage"]["dispatches"] == 1
+        assert rt.stop_run(restarted, run_id, "operator")["state"] == "stopped"
+
+
+@pytest.mark.parametrize("control", ["pause_run", "stop_run", "deadline"])
+def test_parallel_restart_fences_both_pending_children_without_paid_replay(db, parallel_frontier, monkeypatch, control):
+    add, _ = parallel_frontier
+    add("first", repo="obsidian-phd", executor="claude_subscription")
+    add("second")
+    add("third")
+    calls = []
+
+    def lose_response(task):
+        calls.append(task["_advisory_dispatch"].execution_id)
+        raise OSError("controller lost response before the provider boundary")
+
+    monkeypatch.setattr(estate_router, "run_task", lose_response)
+    run_id = _start_parallel(db, max_paid_calls=2, max_seconds=600)
+    rt.advance(db, run_id)
+    occupied = rt.advance(db, run_id)
+    assert occupied["in_flight_execution_ids"] == calls
+    assert len(set(calls)) == 2
+    with cdb.SessionLocal() as restarted:
+        monkeypatch.setattr(estate_router, "run_task", fail_dispatch)
+        assert rt.advance(restarted, run_id)["in_flight_execution_ids"] == calls
+        if control == "deadline":
+            restarted.get(LazyUsageRun, run_id).started_at = utcnow_naive() - timedelta(seconds=601)
+            restarted.commit()
+            view = rt.advance(restarted, run_id)
+            assert view["state"] == "budget_exhausted" and view["terminal_reason"] == "max_seconds"
+        else:
+            view = getattr(rt, control)(restarted, run_id, "operator")
+        if control == "pause_run":
+            assert view["state"] == "paused"
+            view = rt.advance(restarted, run_id)
+        elif control == "stop_run":
+            assert view["state"] == "stopped"
+        assert view["in_flight_execution_ids"] == []
+        assert view["usage"]["dispatches"] == 2
+        assert all(row.lifecycle_state == "interrupted"
+                   and json.loads(row.advisory_ownership_json)["state"] == "not_launched"
+                   for row in restarted.query(EstateExecution).all())
+        for execution_id in calls:
+            with pytest.raises(RuntimeError, match="execution id already used"):
+                estate_router.AdvisoryDispatch(execution_id).start(LAB)
+
+
+def test_parallel_late_child_usage_fences_continuation_and_is_charged_once(db, parallel_frontier, monkeypatch):
+    add, _ = parallel_frontier
+    add("first", repo="obsidian-phd", executor="claude_subscription")
+    add("second")
+
+    def lose_response(task):
+        raise OSError("fixture lost response")
+
+    monkeypatch.setattr(estate_router, "run_task", lose_response)
+    run_id = _start_parallel(db, max_paid_calls=6)
+    rt.advance(db, run_id)
+    execution_ids = rt.advance(db, run_id)["in_flight_execution_ids"]
+    assert len(execution_ids) == 2
+    for execution_id in execution_ids:
+        # Simulate the ownership reconciler proving quiescence without a result.
+        row = db.get(EstateExecution, execution_id)
+        row.lifecycle_state = "interrupted"
+        row.finished_at = utcnow_naive()
+    db.commit()
+
+    monkeypatch.setattr(estate_router, "run_task", fail_dispatch)
+    with cdb.SessionLocal() as restarted:
+        view = rt.advance(restarted, run_id)
+        assert set(view["checkpoint"]["usage_accounting_pending_ids"]) == set(execution_ids)
+        assert view["in_flight_execution_ids"] == []
+        assert view["usage"]["dispatches"] == 2
+        for execution_id, paid_calls in zip(execution_ids, (2, 3), strict=True):
+            restarted.get(EstateExecution, execution_id).result_json = json.dumps(
+                {"usage": {"paid_calls": paid_calls, "tool_calls": paid_calls}})
+        restarted.commit()
+        for _ in range(2):
+            view = rt.advance(restarted, run_id)
+            assert view["checkpoint"]["usage_accounting_pending_ids"] == []
+            assert view["usage"]["dispatches"] == 5
+            assert view["usage"]["tokens_assumed"] == 2 * rt.UNMEASURED_TOKEN_ESTIMATE
+
+
+def test_parallel_writer_and_owned_reader_stop_through_their_own_fences(db, parallel_frontier, monkeypatch):
+    add, _ = parallel_frontier
+    reader_card = add("a-reader", repo="obsidian-phd", executor="claude_subscription")
+    same_repo = add("b-conflict", write=True, repo="obsidian-phd")
+    add("writer", write=True)
+    worker = write_setup(db, monkeypatch)
+
+    def lose_response(task):
+        raise OSError("read dispatch response lost")
+
+    monkeypatch.setattr(estate_router, "run_task", lose_response)
+    run_id = _start_parallel(db, max_paid_calls=2)
+    reader, = rt.advance(db, run_id)["in_flight_execution_ids"]
+    occupied = rt.advance(db, run_id)
+    assert occupied["checkpoint"]["skipped"][same_repo["ref"]] == "repo_execution_conflict"
+    assert occupied["checkpoint"]["skipped"][reader_card["ref"]] == "task_in_flight"
+    assert occupied["in_flight_execution_ids"][0] == reader
+    writer = occupied["in_flight_execution_ids"][1]
+    assert worker.verbs().count("start") == 1
+
+    def cancel(host, verb, payload, *, deadline_s):
+        assert payload["execution_id"] == writer
+        if verb == "status":
+            assert payload["fence"] is True
+            return {"result": worker._view(writer)}
+        assert verb == "cancel"
+        worker.set_state(writer, "failed", result={"ok": False, "error": "execution cancelled"})
+        lane._apply_view(writer, worker._view(writer))
+        return {"result": {"killed": True}}
+
+    monkeypatch.setattr(rt, "call_worker", cancel)
+    stopped = rt.stop_run(db, run_id, "operator")
+    assert stopped["state"] == "stopped"
+    assert stopped["in_flight_execution_ids"] == []
+    assert db.get(EstateExecution, reader).lifecycle_state == "interrupted"
+    assert db.get(EstateExecution, writer).lifecycle_state == "failed"
+    assert db.query(ParkLease).one().status == "active"
+    assert stopped["checkpoint"]["lease_release_debt"]
+
+
+@pytest.mark.asyncio
+async def test_parallel_lifecycle_advances_second_slot_during_first_router_call(db, parallel_frontier, monkeypatch):
+    add, _ = parallel_frontier
+    add("first", repo="obsidian-phd", executor="claude_subscription")
+    add("second")
+    for function in ("_schedule_pr_sweep", "_observe_merge_evaluation", "_refresh_usage",
+                     "_offer_owner_decisions", "_offer_owner_alerts", "_offer_owner_inbox"):
+        monkeypatch.setattr(rt, function, lambda *args: None)
+    loop = asyncio.get_running_loop()
+    second_entered = asyncio.Event()
+    release_first = threading.Event()
+
+    def dispatch(task):
+        if task["repo"] == "obsidian-phd":
+            assert release_first.wait(10)
+        else:
+            loop.call_soon_threadsafe(second_entered.set)
+        return read_result()
+
+    monkeypatch.setattr(estate_router, "run_task", dispatch)
+    run_id = _start_parallel(db, max_paid_calls=2)
+    lifecycle = asyncio.create_task(rt.lazy_usage_lifecycle_loop())
+    try:
+        await asyncio.wait_for(second_entered.wait(), 8)
+        db.expire_all()
+        assert db.get(LazyUsageRun, run_id).counters["paid_calls"] == 2
+    finally:
+        release_first.set()
+        lifecycle.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await lifecycle
+    deadline = loop.time() + 5
+    while loop.time() < deadline:
+        db.expire_all()
+        if not rt._pending(db.get(LazyUsageRun, run_id)):
+            break
+        await asyncio.sleep(0.02)
+    assert db.query(LazyUsageChild).filter(LazyUsageChild.settled_at.isnot(None)).count() == 2
+
+
+@pytest.mark.parametrize("write", [False, True])
+def test_inherited_wip_without_revision_releases_only_with_exact_acceptance(db, frontier, write):
+    add, records = frontier
+    task = add("inherited", write=write, requires_deployment=write)
+    old = db.get(LazyUsageRun, activate(db))
+    execution_id = "inherited-delivery"
+    rt._checkpoint(old, owed_reviews=[{"task_ref": task["ref"], "task_id": "inherited",
+                                     "gate": "owner_acceptance", "execution_id": execution_id}])
+    head, merge = "a" * 40, "b" * 40
+    db.add(EstateExecution(id=execution_id, objective=task["ref"], executor="codex-write" if write else "lazyusage-advisory",
+                           provider="codex", host_id=LAB, repo_id="odysseus", lifecycle_state="succeeded",
+                           worktree_resolution="finalized" if write else "legacy_closed",
+                           result_json=json.dumps(read_result()),
+                           finalization_json=json.dumps({"committed": True, "commit_sha": head}) if write else None))
+    db.commit()
+    rt.stop_run(db, old.id, "operator")
+    run = db.get(LazyUsageRun, rt.activate_run(db, "operator", max_active_work_items_per_operator=1)["id"])
+    item = db.query(cdb.LazyUsageWorkItem).one()
+    assert item.revision == "" and item.execution_id == execution_id
+    evidence = {"ref": "Owner acceptance", "execution_id": execution_id}
+    done = _finish_wip_card(task, records, acceptance_evidence=[{**evidence, "execution_id": "another"}])
+
+    def active():
+        rt._reconcile_wip(db, run, rt.refresh_frontier(["odysseus"]))
+        return rt.wip_status(db, "operator")["active_items"]
+
+    assert active() == 1
+    if write:
+        _edit_wip_card(done, acceptance_evidence=[evidence])
+        assert active() == 1
+        evidence.update(commit_sha=head, merge_sha=merge)
+        _edit_wip_card(done, acceptance_evidence=[evidence])
+        assert active() == 1
+        evidence.update(deployed_sha=merge, deployment_ref="Lab deploy")
+        _edit_wip_card(done, acceptance_evidence=[{**evidence, "commit_sha": merge}])
+        assert active() == 1
+    _edit_wip_card(done, acceptance_evidence=[evidence])
+    assert active() == 0
 
 
 @pytest.mark.parametrize("cap", [None, 2])

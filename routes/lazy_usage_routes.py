@@ -13,6 +13,7 @@ class Activation(BaseModel):
     budget_overrides: dict[str, StrictInt] | None = None
     coordinator: dict | None = None
     max_active_work_items_per_operator: StrictInt | None = None
+    max_concurrent_executions: StrictInt = 1
 
 
 class WorkItemParking(BaseModel):
@@ -56,7 +57,8 @@ def setup_lazy_usage_routes():
             with get_db_session() as db:
                 return runtime.activate_run(db, owner, activation.repo_scope,
                                             activation.budget_overrides, activation.coordinator,
-                                            activation.max_active_work_items_per_operator)
+                                            activation.max_active_work_items_per_operator,
+                                            activation.max_concurrent_executions)
         except runtime.RunError as exc:
             raise HTTPException(exc.status_code, exc.detail) from exc
 
@@ -72,7 +74,8 @@ def setup_lazy_usage_routes():
             else:
                 run = db.query(LazyUsageRun).filter_by(created_by=owner).order_by(LazyUsageRun.created_at.desc()).first()
             view = runtime.run_dict(run) if run else {"state": None, "counters": {}, "budgets": {},
-                                                     "checkpoint": {}, "owed_reviews": []}
+                                                     "checkpoint": {}, "owed_reviews": [],
+                                                     "max_concurrent_executions": 1, "in_flight_execution_ids": []}
             wip = runtime.wip_status(db, owner, run)
             if "wip_denials" in view["checkpoint"]:
                 view["checkpoint"] = {**view["checkpoint"], "wip_denials": wip["denial_reasons"]}

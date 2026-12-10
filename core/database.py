@@ -1100,6 +1100,30 @@ class LazyUsageRun(TimestampMixin, Base):
     )
 
 
+class LazyUsageChild(TimestampMixin, Base):
+    """A slot and its admission context, linked to the existing execution by ID.
+
+    The write lane creates its EstateExecution only after proving lease
+    authority, so a reservation can exist before the execution row.
+    """
+    __tablename__ = "lazy_usage_children"
+
+    execution_id = Column(String, primary_key=True)
+    run_id = Column(String, ForeignKey("lazy_usage_runs.id"), nullable=False)
+    repo_id = Column(String, nullable=False)
+    task_id = Column(String, nullable=False)
+    revision = Column(String, nullable=False)
+    context = Column(JSON, nullable=False)
+    token_reservation = Column(Integer, nullable=False)
+    accounted = Column(Boolean, nullable=False, default=False)
+    settled_at = Column(DateTime, nullable=True)
+
+    __table_args__ = (
+        Index("ix_lazy_usage_child_active", "run_id", "repo_id", "task_id", "revision", unique=True,
+              sqlite_where=text("settled_at IS NULL"), postgresql_where=text("settled_at IS NULL")),
+    )
+
+
 class LazyUsageWipPolicy(Base):
     """Owner-wide opt-in and transaction lock for card admissions."""
     __tablename__ = "lazy_usage_wip_policies"

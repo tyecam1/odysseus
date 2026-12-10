@@ -1,7 +1,7 @@
 """Bounded continuation inside the existing lab service.
 
-There is no automatic activation or task authority here. A run advances one
-owner task through the portfolio, router and EstateExecution seams. Its
+There is no automatic activation or task authority here. A run advances
+owner tasks through the portfolio, router and EstateExecution seams. Its
 read-only PR sweep uses the same lifecycle. Sessions passed to public functions
 must have no pending caller writes; checkpoints are committed before crossing
 a worker boundary.
@@ -22,7 +22,8 @@ from pathlib import Path
 from sqlalchemy.exc import IntegrityError
 
 from core.database import (
-    EstateExecution, LazyUsageRun, LazyUsageWipPolicy, LazyUsageWorkItem, ParkLease, RoutingDecision, utcnow_naive,
+    EstateExecution, LazyUsageChild, LazyUsageRun, LazyUsageWipPolicy, LazyUsageWorkItem, ParkLease, RoutingDecision,
+    utcnow_naive,
 )
 from scripts import agentic_portfolio as portfolio
 from src import estate_router, estate_write_lane, lazy_usage_development as development, park_lease_ops, zotero_snapshot
@@ -86,6 +87,11 @@ MAX_FEASIBLE_SHOWN = 24   # ... stopping once this many feasible candidates are 
 WIP_PROTECTED_GATES = frozenset({"credential", "financial", "destructive", "people-consent",
                                  "security-permission", "external-publication", "physical-safety",
                                  "research-ethics", "research-judgment", "external-dependency"})
+CHILD_CONTEXT = ("current_task_id", "task_ref", "repo_id", "task_revision", "task_kind", "wip_item",
+                 "dispatch_provider", "dispatch_write", "write_scope", "dispatch_fix_round",
+                 "dispatch_zotero_snapshot", "task_title", "dispatch_approval_scope",
+                 "dispatch_review_required", "dispatch_approval_required", "acceptance_criteria", "lease")
+PREPARING_PHASES = {"selecting", "preparing", "dispatching", "settling"}
 
 
 def _refresh_usage():
@@ -99,7 +105,7 @@ def _refresh_usage():
 def _budget_end(db, run, reason):
     """The end of a run on a ceiling. A spent paid-call TRANCHE becomes an advisor checkpoint when the owner's
     activation asked for one and every deterministic rule allows it; everything else ends exactly as before."""
-    if reason == "max_paid_calls" and not (run.checkpoint or {}).get("in_flight_execution_id"):
+    if reason == "max_paid_calls" and not _pending(run) and not run.checkpoint.get("usage_accounting_pending_ids"):
         try:
             from src import lazy_usage_advisor as advisor
             review = advisor.can_review(run)
@@ -121,6 +127,25 @@ def _usage_block(provider, write):
 
 def _checkpoint(run, **fields):
     run.checkpoint = {**(run.checkpoint or {}), **fields}
+
+
+def _concurrency(run):
+    return (run.checkpoint or {}).get("max_concurrent_executions", 1)
+
+
+def _pending(run):
+    cp = run.checkpoint or {}
+    return cp.get("in_flight_execution_ids") or ([cp["in_flight_execution_id"]]
+                                                  if cp.get("in_flight_execution_id") else [])
+
+
+def _children(db, run):
+    return db.query(LazyUsageChild).filter_by(run_id=run.id, settled_at=None).order_by(
+        LazyUsageChild.created_at, LazyUsageChild.execution_id).populate_existing().all()
+
+
+def _claim_deadline():
+    return (utcnow_naive() + timedelta(seconds=RECHECK_SECONDS)).isoformat()
 
 
 def _save(db, run, **fields):
@@ -176,6 +201,7 @@ def run_dict(run):
             "budgets": run.budgets, "counters": {**run.counters, "elapsed_seconds": elapsed},
             "usage": _usage_view(run.counters or {}),
             "checkpoint": cp, "owed_reviews": cp.get("owed_reviews", []),
+            "max_concurrent_executions": _concurrency(run), "in_flight_execution_ids": _pending(run),
             "terminal_reason": run.terminal_reason,
             "started_at": run.started_at.isoformat() if run.started_at else None,
             "finished_at": run.finished_at.isoformat() if run.finished_at else None}
@@ -194,7 +220,7 @@ def _advisor_start(db, budgets, ledger, owner):
 
 
 def activate_run(db, owner, repo_scope=None, budget_overrides=None, coordinator=None,
-                 max_active_work_items_per_operator=None):
+                 max_active_work_items_per_operator=None, max_concurrent_executions=1):
     if not isinstance(owner, str) or not owner.strip():
         raise RunError(422, "owner is required")
     scope = list(portfolio.LAYOUT) if repo_scope is None else repo_scope
@@ -220,6 +246,10 @@ def activate_run(db, owner, repo_scope=None, budget_overrides=None, coordinator=
         raise RunError(422, "max_active_work_items_per_operator must be 0, 1 or 2")
     if cap and owner == "api-token":
         raise RunError(403, "WIP opt-in requires an authenticated owner")
+    if type(max_concurrent_executions) is not int or max_concurrent_executions not in (1, 2):
+        raise RunError(422, "max_concurrent_executions must be 1 or 2")
+    if max_concurrent_executions == 2 and owner == "api-token":
+        raise RunError(403, "parallel opt-in requires an authenticated owner")
     if db.query(LazyUsageRun).filter(LazyUsageRun.state.notin_(TERMINAL)).first():
         db.rollback()
         raise RunError(409, "a non-terminal activation already exists")
@@ -236,12 +266,17 @@ def activate_run(db, owner, repo_scope=None, budget_overrides=None, coordinator=
                                    "owed_reviews": owed, "ledger": ledger, "settled_reviews": settled,
                                    **({"pull_request_ledger": pulls} if pulls else {}),
                                    "next_action": "refresh_frontier",
+                                   **({"max_concurrent_executions": 2} if max_concurrent_executions == 2 else {}),
                                    **_advisor_start(db, budgets, ledger, owner),
                                    **({"coordinator": coordinator} if coordinator and coordinator.get("enabled") else {})})
     if set(scope) & fix_rounds.REPOS and budgets["max_paid_calls"]:
         _request_merge_evaluation(run, "activation")
-    if cap is not None and owner != "api-token":
+    if (cap is not None or max_concurrent_executions == 2) and owner != "api-token":
         policy = _lock_wip_policy(db, owner)
+        cap = policy.cap if cap is None else cap
+        if max_concurrent_executions == 2 and not cap:
+            db.rollback()
+            raise RunError(409, "parallel opt-in requires an operator WIP cap")
         if cap and not policy.history_reconciled:
             try:
                 _inherit_wip(db, owner)
@@ -265,6 +300,8 @@ def pause_run(db, run_id, owner):
         db.rollback()
         raise RunError(409, "run cannot be paused from this state")
     run.state = "paused"
+    if _concurrency(run) > 1:
+        _fence_pending_advisories(db, run)
     return _save(db, run, pause_reason="operator", recheck_at=None, next_action="operator_resume")
 
 
@@ -273,9 +310,9 @@ def resume_run(db, run_id, owner):
     if run.state != "paused":
         db.rollback()
         raise RunError(409, "only a paused run can resume; terminal budgets require a fresh activation")
-    exhausted = _budget_reason(run)
+    exhausted = _budget_reason(run, reserved=_concurrency(run) > 1 and bool(_pending(run)))
     if exhausted:
-        if run.checkpoint.get("in_flight_execution_id"):
+        if _pending(run):
             run.state = "stop_requested"
             _save(db, run, pending_terminal="budget_exhausted", budget_reason=exhausted)
             return _stop(db, run)
@@ -284,7 +321,7 @@ def resume_run(db, run_id, owner):
     # explicit resume. Resuming never clears an in-flight reference.
     run.state = "running"
     return _save(db, run, pause_reason=None, recheck_at=None, next_action="observe" if
-                 run.checkpoint.get("in_flight_execution_id") else "refresh_frontier")
+                 _pending(run) else "refresh_frontier")
 
 
 def stop_run(db, run_id, owner):
@@ -332,14 +369,14 @@ def _budget_reason(run, *, reserved=False, skip_paid=False):
     return None
 
 
-def _token_headroom_exhausted(run, provider, write):
+def _token_headroom_exhausted(run, provider, write, *, reserved=0):
     """Refuse a paid dispatch whose conservative token estimate would cross the ceiling."""
     if provider is None:
         return False
     counters = run.counters or {}
     limit = min((run.budgets or {}).get("max_tokens", CEILINGS["max_tokens"]), CEILINGS["max_tokens"])
     estimate = UNMEASURED_WRITE_TOKEN_ESTIMATE if write else UNMEASURED_TOKEN_ESTIMATE
-    return counters.get("tokens_measured", 0) + counters.get("tokens_assumed", 0) + estimate > limit
+    return counters.get("tokens_measured", 0) + counters.get("tokens_assumed", 0) + reserved + estimate > limit
 
 
 def _charge(run, **counts):
@@ -941,6 +978,49 @@ def _recent_blocker(run, ref, revision, kind=None):
     return None
 
 
+def _dependency_ids(meta):
+    ids = set()
+    for key in ("depends_on", "dependencies"):
+        values = meta.get(key) or []
+        if isinstance(values, str):
+            values = [values]
+        for value in values if isinstance(values, list) else []:
+            if isinstance(value, str):
+                name = value.rsplit("/", 1)[-1].rsplit(":", 1)[-1]
+                ids.add(name.removesuffix(".md").removesuffix(".agent-task").casefold())
+    return ids
+
+
+def _provider_pool(provider):
+    return "glm" if provider in {"glm", "glm-flash"} else provider
+
+
+def _exclusive_host(meta):
+    return any(meta.get(key) is True for key in ("requires_local_model", "requires_gpu"))
+
+
+def _parallel_blocker(run, children, record, meta, write, host, provider):
+    if _concurrency(run) == 1:
+        return None
+    if not write and not estate_router.owns_advisory_on_lab(host):
+        return "advisory_ownership_unavailable"
+    repo, task_id = _wip_key(record, meta)
+    dependencies = _dependency_ids(meta)
+    for child in children:
+        context = child.context
+        if (repo, task_id) == (child.repo_id, child.task_id):
+            return "task_in_flight"
+        if child.task_id in dependencies or task_id in context["dependencies"]:
+            return "dependency_in_flight"
+        if child.repo_id == repo and (write or context["dispatch_write"]):
+            return "repo_execution_conflict"
+        if provider and _provider_pool(provider) == _provider_pool(context["dispatch_provider"]):
+            return "provider_pool_in_flight"
+        if host == context["host_id"] and (_exclusive_host(meta) or context["exclusive_host"]):
+            return "host_capacity_in_flight"
+    return None
+
+
 def _assess(frontier, run, record):
     """Side-effect-free feasibility verdict for one candidate.
 
@@ -965,6 +1045,20 @@ def _assess(frontier, run, record):
     if increment is not None:
         verdict["scope"]["allowed"] = increment["next_step_paths"]
     task, write = _task(record, meta, body, kind, increment=increment)
+    explicit_provider = None
+    if (_concurrency(run) > 1 and kind == "evidence" and not write
+            and meta.get("executor") == "claude_subscription"):
+        # The qualified Claude lane has no repository or tool access.
+        if (str(meta.get("execution_mode", "")).lower() not in READ_ONLY_MODES or meta.get("inputs")
+                or any(meta.get(key) is True for key in (
+                    "requires_web", "requires_mcp", "requires_zotero", "requires_zotero_read",
+                    "requires_zotero_write", "requires_gpu", "requires_local_model", "requires_repo_write"))):
+            return {**verdict, "blocker": "claude_advisory_requires_self_contained_input"}
+        explicit_provider = "claude"
+        task["routing"]["paid_provider"] = explicit_provider
+        task["objective"] = (
+            f"Produce the read-only evidence requested by {record['ref']} using only the owner card below. "
+            "Report any missing inputs. Preserve the card's owner and verification gates.\n" + body)
     route = estate_router.resolve_route(task, record_decision=False)
     selected = route.get("route") or {}
     if not _reviewer_allowed(record, meta, selected):
@@ -973,7 +1067,10 @@ def _assess(frontier, run, record):
     checked = next((h for h in route.get("hosts_checked", []) if h.get("host_id") == host), {})
     executor = selected.get("executor")
     paid = executor == "none"
-    provider = estate_router._resolve_paid_provider(selected.get("model_alias")).get("provider") if paid else None
+    provider = None
+    if paid:
+        explicit = {"explicit_provider": explicit_provider} if explicit_provider else {}
+        provider = estate_router._resolve_paid_provider(selected.get("model_alias"), **explicit).get("provider")
     needed = "codex-write" if write else provider if paid else executor
     if not host or needed not in checked.get("qualified_executors", []):
         return {**verdict, "blocker": "no_qualified_lane"}
@@ -1013,6 +1110,19 @@ def _assess(frontier, run, record):
                     return {**verdict, "blocker": "provider_unavailable"}
             else:
                 return {**verdict, "blocker": "provider_unavailable"}
+    children = frontier.get("_children", ())
+    blocker = _parallel_blocker(run, children, record, meta, write, host, provider)
+    if blocker:
+        return {**verdict, "blocker": blocker}
+    if _concurrency(run) > 1:
+        if _token_headroom_exhausted(run, provider, write, reserved=sum(c.token_reservation for c in children)):
+            return {**verdict, "blocker": "max_tokens_reserved" if children else "max_tokens"}
+    if _concurrency(run) > 1 and not write:
+        # Refresh qualification in run_task with the admitted placement.
+        task = {**task, "placement": {"requested_host": host},
+                "routing": {**task["routing"], "paid_provider": provider}}
+    if _concurrency(run) > 1 and provider and _usage_block(provider, write):
+        return {**verdict, "blocker": "provider_usage_window"}
     if kind != "reconnaissance" and meta.get("requires_zotero_read") is True:
         # A local manifest is evidence only for the host that can read it.
         if host != estate_router.current_host_id():
@@ -1246,6 +1356,8 @@ def park_work_item(db, owner, task_ref, evidence, next_step, exception=None):
     if ((not item.run_id and not item.execution_id)
         or (run and run.checkpoint.get("wip_item") == list(key)
          and (run.checkpoint.get("in_flight_execution_id") or run.checkpoint.get("phase") == "preparing"))
+        or (run and _concurrency(run) > 1 and any(
+            child.context["wip_item"] == list(key) for child in _children(db, run)))
         or (item.execution_id and (execution is None or execution.lifecycle_state not in EXECUTION_TERMINAL
                                    or execution.worktree_resolution == "unresolved"))
         or (item.run_id and db.query(ParkLease.id).filter(
@@ -1267,7 +1379,7 @@ def park_work_item(db, owner, task_ref, evidence, next_step, exception=None):
 
 
 def _wip_shipment(item, execution, meta):
-    """Owner acceptance must identify this admitted revision and its delivery."""
+    """Require the exact delivery and any revision recovered for its admission."""
     if str(meta.get("status", "")).lower() not in {"done", "completed"}:
         return False, "owner_acceptance"
     if meta.get("protected_gate") or meta.get("blocked_by"):
@@ -1282,8 +1394,8 @@ def _wip_shipment(item, execution, meta):
         return False, "owner_acceptance"
     stage = "owner_acceptance"
     for evidence in _wip_records(meta, "acceptance_evidence"):
-        if (not item.revision or not merge_evaluator._text(evidence.get("ref"))
-                or evidence.get("execution_id") != execution.id or evidence.get("task_revision") != item.revision
+        if (not merge_evaluator._text(evidence.get("ref")) or evidence.get("execution_id") != execution.id
+                or (item.revision and evidence.get("task_revision") != item.revision)
                 or (write and evidence.get("commit_sha") != head)):
             continue
         merge = evidence.get("merge_sha")
@@ -1537,7 +1649,7 @@ def _stage_development(frontier, run, skips, inputs):
 
 def preempt_development_at_checkpoint(run):
     """An advisor checkpoint can withdraw suggestions. It cannot run the new owner task."""
-    if not run.checkpoint.get("development_proposals") or run.checkpoint.get("in_flight_execution_id"):
+    if not run.checkpoint.get("development_proposals") or _pending(run):
         return
     try:
         frontier = refresh_frontier(run.repo_scope)
@@ -1587,17 +1699,19 @@ def _task_scope(run):
     return None
 
 
-def _ledger_put(run, task_ref, revision, kind, outcome, execution_id=None, *, delivery_sha=None, author=None):
+def _ledger_put(run, task_ref, revision, kind, outcome, execution_id=None, *, delivery_sha=None, author=None,
+                context=None):
     ledger = dict(run.checkpoint.get("ledger") or {})
     ledger[task_ref] = {"revision": revision, "kind": kind, "outcome": outcome,
                         "execution_id": execution_id, "at": utcnow_naive().isoformat()}
-    provenance = run.checkpoint.get("dispatch_zotero_snapshot")
+    cp = run.checkpoint if context is None else context
+    provenance = cp.get("dispatch_zotero_snapshot")
     if execution_id and provenance:
         ledger[task_ref]["zotero_snapshot"] = provenance
     if delivery_sha:
         ledger[task_ref].update(delivery_sha=delivery_sha, author_provider=author, run_id=run.id)
-        if run.checkpoint.get("dispatch_fix_round"):
-            ledger[task_ref]["fix_round"] = run.checkpoint["dispatch_fix_round"]
+        if cp.get("dispatch_fix_round"):
+            ledger[task_ref]["fix_round"] = cp["dispatch_fix_round"]
     if len(ledger) > LEDGER_MAX:
         for ref in sorted(ledger, key=lambda r: ledger[r].get("at") or "")[:len(ledger) - LEDGER_MAX]:
             del ledger[ref]
@@ -1803,26 +1917,27 @@ def _reported_usage_dict(*results):
     return best
 
 
-def _charge_tokens(run, result, provider_result):
+def _charge_tokens(run, result, provider_result, context=None):
     """Meter tokens once per execution: measured where FULLY reported, else a conservative estimate.
 
     A fully reported call is always charged as measured, whatever route produced it (the router may escalate
     a read-only task to a paid model). A dispatch that used a paid provider but reported nothing is never
     charged zero, and a partial report (one side of the call only) is charged at least the estimate (Sol
     review of #297, GLM-5.3 review of this fix)."""
-    estimate = UNMEASURED_WRITE_TOKEN_ESTIMATE if run.checkpoint.get("dispatch_write") else UNMEASURED_TOKEN_ESTIMATE
+    cp = run.checkpoint if context is None else context
+    estimate = UNMEASURED_WRITE_TOKEN_ESTIMATE if cp.get("dispatch_write") else UNMEASURED_TOKEN_ESTIMATE
     measured, assumed = coordinator.usage_tokens(_reported_usage_dict(provider_result, result), estimate)
     if measured:
         _charge(run, tokens_measured=measured)
-    elif run.checkpoint.get("dispatch_provider") and assumed:
+    elif cp.get("dispatch_provider") and assumed:
         _charge(run, tokens_assumed=assumed)
 
 
-def _finalize_owned(db, run, execution_id):
+def _finalize_owned(db, run, execution_id, context=None):
     """The backend finalises its own successful write: commit the in-scope worktree changes on
     the leased task branch, with the card's scope and an execution trailer. No controller step.
     Idempotent: a finalised execution answers `already_finalized`."""
-    cp = run.checkpoint
+    cp = run.checkpoint if context is None else context
     lease = cp.get("lease")
     if not lease:
         return {"finalized": False, "reason": "no lease recorded for this write"}
@@ -1945,23 +2060,23 @@ def _recover_orphan_leases(db, run):
         _checkpoint(run, recovered_leases=recovered[-20:])
 
 
-def _quota_debt(run, result):
+def _quota_debt(run, result, *, context=None, execution_id=None):
     if result.get("ok") is True and not result.get("error"):
         return False
     health = result.get("provider_health") or estate_router._provider_outcome(result)
     if health.get("state") not in {"quota_exhausted", "rate_limited"}:
         return False
-    cp = run.checkpoint
+    cp = run.checkpoint if context is None else context
     # Keep the original provider diagnostic and *stated* retry time. An
     # assumed router cooldown is explicitly distinguished from a reset.
     error = result.get("error") or result.get("execution_error") or result.get("stderr") or health.get("reason")
     debt = {"task_id": cp.get("current_task_id"), "task_ref": cp.get("task_ref"),
             "gate": "verification", "opened_at": utcnow_naive().isoformat(),
-            "execution_id": cp.get("in_flight_execution_id"), "provider": result.get("provider"),
+            "execution_id": execution_id or cp.get("in_flight_execution_id"), "provider": result.get("provider"),
             "error": error, "retry_after": health.get("retry_after"),
             "retry_after_assumed": health.get("retry_after_assumed", False),
             "next_action": "retry_dependent_verification_after_provider_recovery"}
-    _set_review_debts(run, [*cp.get("owed_reviews", []), debt])
+    _set_review_debts(run, [*run.checkpoint.get("owed_reviews", []), debt])
     return True
 
 
@@ -2025,7 +2140,7 @@ def request_merge_sweep(db, run_id, owner, sweep_id):
 def _pr_sweep_due(run, now):
     checkpoint = run.checkpoint or {}
     if (run.state not in {"requested", "running", "paused"} or checkpoint.get("pause_reason") == "operator"
-            or checkpoint.get("phase") not in (None, "idle") or checkpoint.get("in_flight_execution_id")
+            or checkpoint.get("phase") not in (None, "idle") or _pending(run)
             or _budget_reason(run, skip_paid=True)):
         return False
     if any(key.startswith(pr_visibility.SWEEP_PREFIX) for key in checkpoint.get("merge_evaluation_pending") or []):
@@ -2130,8 +2245,8 @@ def _convert_fix(db, run_id, stage_id, repo_id, pr, ref, card, review, outcome, 
         return fix_rounds.park(outcome, "residual_judge_route_unavailable")
     if (run.state not in {"running", "requested"} or (run.checkpoint or {}).get("phase") != "idle" or
             stage_id not in (run.checkpoint or {}).get("merge_evaluation_pending", []) or
-            _budget_reason(run) or timeout < 1 or any((run.checkpoint or {}).get(key) for key in (
-                "usage_accounting_pending", "in_flight_execution_id", "lease_release_debt", "lease")) or
+            _budget_reason(run) or timeout < 1 or _pending(run) or any((run.checkpoint or {}).get(key) for key in (
+                "usage_accounting_pending", "usage_accounting_pending_ids", "lease_release_debt", "lease")) or
             counters.get("tokens_measured", 0) + counters.get("tokens_assumed", 0) +
             coordinator.COORDINATOR_TOKEN_ESTIMATE > budgets["max_tokens"]):
         db.commit()
@@ -2351,13 +2466,15 @@ def _owner_task_status(checkpoint, frontier):
     return {"delivered": False, "status": "unknown", "reason": "owner acceptance evidence unavailable"}
 
 
-def _release_owned_lease(db, run):
+def _release_owned_lease(db, run, context=None):
     # Preserve the completed attempt's accounting before expiring ORM state
     # or entering the lease helper's separate serialized transaction.
     db.commit()
-    lease = run.checkpoint.get("lease")
+    lease = (run.checkpoint if context is None else context).get("lease")
     if not lease:
         return True
+    if context is not None:
+        run = _load(db, run.id)
     # Check exact id and ownership before the repo-based public helper. It
     # serializes release and refuses ANY unresolved execution (including lost).
     db.expire_all()
@@ -2375,29 +2492,40 @@ def _release_owned_lease(db, run):
     try:
         park_lease_ops.release_repo(lease["repo_id"], lease["host_id"], expected_lease_id=lease["lease_id"])
     except (park_lease_ops.LeaseHasUnresolvedExecution, park_lease_ops.NoActiveLease) as exc:
+        if context is not None:
+            run = _load(db, run.id)
         _checkpoint(run, lease_release_debt=str(exc))
         return False
+    if context is not None:
+        run = _load(db, run.id)
     _checkpoint(run, lease=None, lease_release_debt=None)
     return True
 
 
-def _observe(db, run):
+def _observe(db, run, child_id=None):
     run = _load(db, run.id)
-    if run.state in TERMINAL or not run.checkpoint.get("in_flight_execution_id"):
+    execution_id = child_id or run.checkpoint.get("in_flight_execution_id")
+    if (run.state in TERMINAL or execution_id not in _pending(run)
+            or (child_id and run.checkpoint["phase"] != "idle")):
         db.commit()
         return run_dict(run)
-    execution_id = run.checkpoint["in_flight_execution_id"]
     # Polling an in-flight execution (and renewing its lease) is controller bookkeeping, not model or
     # tool usage: charging it exhausted the tool-call ceiling in ~40 minutes and cancelled a healthy
     # write (live 2026-11-20). Real actions (dispatch, finalize, recovery, release) and the worker's
     # own reported usage are still charged; max_seconds bounds a stuck observation.
-    _save(db, run, phase="observing", next_action="observe", in_flight_execution_id=execution_id)
+    if child_id:
+        db.commit()
+    else:
+        _save(db, run, phase="observing", next_action="observe", in_flight_execution_id=execution_id)
     view = estate_router.get_estate_execution(execution_id, wait_s=0)
     run = _load(db, run.id)
-    if run.checkpoint.get("in_flight_execution_id") != execution_id or run.state in TERMINAL:
+    if (execution_id not in _pending(run) or run.state in TERMINAL
+            or (child_id and run.checkpoint["phase"] != "idle")):
         db.commit()
         return run_dict(run)
     if view is None:
+        if child_id:
+            return _save(db, run, next_action="observe_reserved_execution")
         return _park(db, run, "dispatch outcome uncertain; reconcile the reserved execution id", automatic=False)
     if view.get("lifecycle_state") not in EXECUTION_TERMINAL:
         if view.get("lease_id"):
@@ -2405,13 +2533,19 @@ def _observe(db, run):
             park_lease_ops.renew_lease_for_execution(execution_id)
         if view.get("lifecycle_state") == "lost":
             return _park(db, run, "execution lost; recover existing execution before any new dispatch")
+        if child_id:
+            db.commit()
+            return run_dict(run)
         return _save(db, run, next_action="observe")
+    child = db.get(LazyUsageChild, child_id, populate_existing=True) if child_id else None
+    cp = child.context if child else run.checkpoint
     result = view.get("result") or {}
     # Advisory router results wrap the raw provider result. Preserve the
     # provider's original diagnostic rather than the router's summary.
     provider_result = result.get("execution") or result
     # Boundary totals include child attempts/restarts when reported. The
     # original dispatch was charged before admission, even if it crashed.
+    started = None
     usage = _reported_usage(result)
     if usage is None:
         started = db.query(EstateExecution.worktree_resolution).filter_by(id=execution_id).populate_existing().scalar()
@@ -2419,35 +2553,69 @@ def _observe(db, run):
             # The worker proved the writer never ran: nothing beyond the dispatch
             # charge can be owed, so there is no child usage to wait for.
             usage = {"paid_calls": 1, "tool_calls": 1}
-    accounted = run.checkpoint.get("accounted_execution_id") == execution_id
+    accounted = child.accounted if child else run.checkpoint.get("accounted_execution_id") == execution_id
     if not accounted and usage is not None:
         _charge(run, paid_calls=max(0, usage["paid_calls"] - 1),
                 tool_calls=max(0, usage["tool_calls"] - 1))
-    parked = _quota_debt(run, provider_result)
+    parked = _quota_debt(run, provider_result, context=cp, execution_id=execution_id)
+    unknown_usage = bool(cp.get("dispatch_provider") and usage is None and not parked)
     if not accounted:
-        if not parked:      # a provider refusal ran nothing: the dispatch is counted, tokens are not assumed
-            _charge_tokens(run, result, provider_result)
+        if not parked and not (child and started == "not_started"):      # a provider refusal ran nothing: the dispatch is counted, tokens are not assumed
+            _charge_tokens(run, result, provider_result, context=cp)
         # Persist "accounted" together with the charges: a crash during the long finalize below
         # must not charge this execution a second time on re-entry.
-        _checkpoint(run, accounted_execution_id=execution_id)
+        if child:
+            child.accounted = True
+            if unknown_usage:
+                _checkpoint(run, usage_accounting_pending_ids=[
+                    *run.checkpoint.get("usage_accounting_pending_ids", []), execution_id])
+        else:
+            _checkpoint(run, accounted_execution_id=execution_id)
     # A provider refusal before any model/tool execution needs no child
     # accounting. Quota failures park only dependent verification. Other
     # paid outcomes require worker-reported totals; absence is not zero.
-    unknown_usage = bool(run.checkpoint.get("dispatch_provider") and usage is None and not parked)
-    cp = run.checkpoint
     kind = cp.get("task_kind") or "implementation"
     wrote = bool(cp.get("dispatch_write", kind == "implementation"))
     ran_ok = view.get("lifecycle_state") == "succeeded" and result.get("ok") is True
-    finalization = _finalize_owned(db, run, execution_id) if (wrote and ran_ok and not parked) else None
+    settlement_claim = None
+    if child and wrote:
+        settlement_claim = _claim_deadline()
+        _save(db, run, phase="settling", claim_until=settlement_claim)
+    finalization = None
+    if wrote and ran_ok and not parked:
+        finalization = (_finalize_owned(db, run, execution_id, cp) if child else
+                        _finalize_owned(db, run, execution_id))
     # An operator stop deliberately preserves an unresolved lease for the controller; only the
     # next activation's orphan sweep (same clean-worktree proof) clears it.
     stopping = run.state in {"stop_requested", "stopping"}
     recovery = _recover_failed_write(db, run, execution_id) if (wrote and not ran_ok and not stopping) else None
-    task_ref, revision = run.checkpoint["task_ref"], run.checkpoint.get("task_revision")
-    acceptance = reconcile_task_status(run.checkpoint, view)
+    if child and wrote:
+        run = _load(db, run.id)
+        if run.checkpoint["phase"] != "settling" or run.checkpoint["claim_until"] != settlement_claim:
+            db.commit()
+            return run_dict(run)
+        stopping = run.state in {"stop_requested", "stopping"}
+        _release_owned_lease(db, run, cp)
+        if run.checkpoint["phase"] != "settling" or run.checkpoint["claim_until"] != settlement_claim:
+            db.rollback()
+            return run_dict(run)
+    task_ref, revision = cp["task_ref"], cp.get("task_revision")
+    acceptance = reconcile_task_status(cp, view)
     card = acceptance.pop("_card", {})
+    item = db.get(LazyUsageWorkItem, (run.created_by, *cp["wip_item"])) if cp.get("wip_item") else None
+    execution = db.get(EstateExecution, execution_id, populate_existing=True) if child or item else None
+    if child:
+        # A done card's evidence must also cover this child's delivery.
+        acceptance["delivered"] = bool(item and execution and item.execution_id == execution_id
+                                       and _wip_shipment(item, execution, card)[0])
+        head = (finalization or {}).get("commit_sha")
+        card = {**card, "review_evidence": [
+            entry for entry in _wip_records(card, "review_evidence")
+            if (entry.get("commit_sha") == head if head else entry.get("execution_id") == execution_id)]}
+        if cp.get("dispatch_review_required"):
+            card["verification_route"] = "INDEPENDENT"
     stg = evidence_stages(view, result, acceptance, card,
-                          author_provider=run.checkpoint.get("dispatch_provider") or "local",
+                          author_provider=cp.get("dispatch_provider") or "local",
                           finalization=finalization)
     passed = stg["verification"]["status"] == "pass" and stg["execution"]["status"] == "succeeded" and not parked
     fin_failed = finalization is not None and not finalization.get("finalized")
@@ -2458,11 +2626,11 @@ def _observe(db, run):
         pending = parked or (ran_ok and not fin_failed and not scope_failed)
         acceptance = {"delivered": False, "status": "verification_pending" if pending else "failed"}
     now = utcnow_naive().isoformat()
-    base = {"task_id": run.checkpoint["current_task_id"], "task_ref": task_ref, "execution_id": execution_id,
+    base = {"task_id": cp["current_task_id"], "task_ref": task_ref, "execution_id": execution_id,
             "provider": None, "error": None, "retry_after": None, "opened_at": now,
             "priority": card.get("priority"),
             "due": str(card.get("due_date") or "")[:10],
-            "author_provider": run.checkpoint.get("dispatch_provider") or "local",
+            "author_provider": cp.get("dispatch_provider") or "local",
             "commit_sha": (finalization or {}).get("commit_sha")}
     new_debts = []
     review_open = stg["review"]["status"] in {"required", "not_independent"}
@@ -2477,9 +2645,9 @@ def _observe(db, run):
     if passed and not acceptance["delivered"] and not task_terminal:
         if kind == "reconnaissance":
             # A re-adjudication report is not the task's output; it asks for ONE concrete owner step.
-            if run.checkpoint.get("dispatch_approval_required"):
+            if cp.get("dispatch_approval_required"):
                 new_debts.append({**base, "gate": "owner_approval",
-                                  "scope_sha256": run.checkpoint.get("dispatch_approval_scope"),
+                                  "scope_sha256": cp.get("dispatch_approval_scope"),
                                   "next_action": "owner records an `approval` block in the task card (status: approved, "
                                                  "approved_by, approved_at, scope_sha256 as listed) once the "
                                                  "reconnaissance evidence justifies lifting the approval gate"})
@@ -2522,11 +2690,11 @@ def _observe(db, run):
     elif scope_failed:
         outcome = "scope_violation"
     elif passed:
-        outcome = ("awaiting_approval" if kind == "reconnaissance" and run.checkpoint.get("dispatch_approval_required")
+        outcome = ("awaiting_approval" if kind == "reconnaissance" and cp.get("dispatch_approval_required")
                    else "delivered_pending_acceptance" if wrote else "advisory_complete")
     elif stg["execution"]["status"] == "succeeded":
         outcome = "unverified"
-    elif stopping and any(marker in " ".join(str(v or "") for v in (
+    elif (stopping or child and started == "not_started") and any(marker in " ".join(str(v or "") for v in (
             result.get("error"), provider_result.get("error"), view.get("error"))).lower()
                           for marker in ("cancel", "fenced", "never ran")):
         # Our own stop (budget or operator) cancelled or fenced the writer: that says nothing about the task.
@@ -2555,18 +2723,30 @@ def _observe(db, run):
     if commit_sha and cp["repo_id"] in fix_rounds.REPOS:
         _request_merge_evaluation(run, "delivery:" + execution_id)
     _ledger_put(run, task_ref, revision, kind, outcome, execution_id, delivery_sha=commit_sha,
-                author=base["author_provider"])
-    if cp.get("wip_item"):
-        item = db.get(LazyUsageWorkItem, (run.created_by, *cp["wip_item"]))
-        if item is not None and item.execution_id == execution_id:
-            _update_wip_stage(item, db.get(EstateExecution, execution_id, populate_existing=True), card)
+                author=base["author_provider"], context=cp)
+    if item is not None and item.execution_id == execution_id:
+        _update_wip_stage(item, execution, card)
     stages_map = dict(run.checkpoint.get("stages") or {})
     stages_map[task_ref] = stg
     if len(stages_map) > STAGES_MAX:
         for ref in list(stages_map)[:len(stages_map) - STAGES_MAX]:
             del stages_map[ref]
     attempted = dict(run.checkpoint.get("attempted", {}))
-    attempted[task_ref] = revision
+    if not child or not (started == "not_started" and outcome == "interrupted"):
+        attempted[task_ref] = revision
+    if child:
+        child.settled_at = utcnow_naive()
+        remaining = [eid for eid in _pending(run) if eid != execution_id]
+        _checkpoint(run, in_flight_execution_ids=remaining, attempted=attempted, phase="idle", slot_retry_at=None,
+                    last_execution_id=execution_id, acceptance=acceptance, stages=stages_map,
+                    next_action="observe" if remaining else "refresh_frontier")
+        if run.state in {"stop_requested", "stopping"}:
+            return _save(db, run, next_action="cancel_and_observe")
+        if fin_failed or rec_failed:
+            return _park(db, run, "write settlement failed for execution " + execution_id, automatic=False)
+        if unknown_usage:
+            return _park(db, run, "no qualified metered continuation until existing execution usage is available")
+        return _save(db, run)
     _checkpoint(run, attempted=attempted, last_execution_id=execution_id,
                 in_flight_execution_id=None, phase="idle", acceptance=acceptance, stages=stages_map,
                 accounted_execution_id=execution_id, next_action="refresh_frontier")
@@ -2588,11 +2768,86 @@ def _observe(db, run):
     return _save(db, run)
 
 
+def _fence_pending_advisories(db, run):
+    # AdvisoryDispatch.start consumes this exact marker with a compare-and-set.
+    # Once the claim is consumed, the liveness path must prove quiescence.
+    for execution_id in _pending(run):
+        estate_router._advisory_update(
+            db, execution_id, estate_router.ADVISORY_OWNERSHIP_PENDING,
+            advisory_ownership_json='{"state":"not_launched"}',
+            lifecycle_state="interrupted", worktree_resolution="not_started",
+            finished_at=utcnow_naive(), error="advisory launch fenced by activation control")
+
+
+def _close_unstarted_write(db, child, result, *, fenced=False):
+    # Only after a positive admission refusal or a committed stop. In the
+    # latter case the write lane's activation guard cannot admit this ID.
+    if db.get(EstateExecution, child.execution_id, populate_existing=True) is None:
+        lease = child.context["lease"]
+        db.add(EstateExecution(
+            id=child.execution_id, executor="codex-write", provider=child.context["dispatch_provider"],
+            repo_id=child.repo_id, host_id=lease["host_id"], lease_id=lease["lease_id"],
+            objective=child.context["task_ref"], lifecycle_state="interrupted" if fenced else "failed",
+            worktree_resolution="not_started", finished_at=utcnow_naive(), result_json=json.dumps(result)))
+
+
+def _cancel_writer(host, execution_id, *, charge):
+    # Cancel alone cannot fence a start the worker has never seen.
+    charge()
+    response = call_worker(host, "status", {"execution_id": execution_id, "fence": True}, deadline_s=10)
+    view = response.get("result") or {}
+    estate_write_lane._apply_view(execution_id, view, fenced=True)
+    if view.get("quiescent") is not True:
+        charge()
+        call_worker(host, "cancel", {"execution_id": execution_id}, deadline_s=10)
+
+
+def _stop_parallel(db, run):
+    run.state = "stopping"
+    _fence_pending_advisories(db, run)
+    children = _children(db, run)
+    writers = []
+    for child in children:
+        if not child.context["dispatch_write"]:
+            continue
+        row = db.get(EstateExecution, child.execution_id, populate_existing=True)
+        if row is None:
+            _close_unstarted_write(db, child, {"error": "write launch fenced by activation stop"}, fenced=True)
+        elif row.worker_handle_json and row.lifecycle_state not in EXECUTION_TERMINAL:
+            writers.append((row.host_id, row.id))
+    child_ids = [child.execution_id for child in children]
+    _save(db, run, next_action="cancel_and_observe")
+
+    def charge():
+        current = _load(db, run.id)
+        _charge(current, tool_calls=1)
+        db.commit()
+
+    for host, execution_id in writers:
+        try:
+            _cancel_writer(host, execution_id, charge=charge)
+        except WorkerTransportError as exc:
+            run = _load(db, run.id)
+            _save(db, run, cancellation_error=str(exc))
+    run = _load(db, run.id)
+    _recover_parallel_claim(db, run)
+    db.commit()
+    for execution_id in child_ids:
+        _observe(db, run, execution_id)
+    run = _load(db, run.id)
+    if run.state in TERMINAL or _pending(run):
+        db.commit()
+        return run_dict(run)
+    return _stop_after_children(db, run)
+
+
 def _stop(db, run):
     run = _load(db, run.id)
     if run.state in TERMINAL:
         db.commit()
         return run_dict(run)
+    if _concurrency(run) > 1:
+        return _stop_parallel(db, run)
     cp = run.checkpoint
     execution_id = cp.get("in_flight_execution_id")
     if execution_id:
@@ -2610,24 +2865,21 @@ def _stop(db, run):
                            run.checkpoint.get("budget_reason", "operator_stop"))
         if row is not None and row.worker_handle_json is not None:
             try:
-                # Fence a not-yet-started spool first. This closes the gap
-                # between committed admission and start: cancel alone cannot
-                # fence an execution the worker has not seen yet.
-                _charge(run, tool_calls=1)
-                _save(db, run)
-                response = call_worker(row.host_id, "status", {"execution_id": execution_id, "fence": True}, deadline_s=10)
-                view = response.get("result") or {}
-                estate_write_lane._apply_view(execution_id, view, fenced=True)
-                if view.get("quiescent") is not True:
+                def charge():
                     _charge(run, tool_calls=1)
                     _save(db, run)
-                    call_worker(row.host_id, "cancel", {"execution_id": execution_id}, deadline_s=10)
+                _cancel_writer(row.host_id, execution_id, charge=charge)
             except WorkerTransportError as exc:
                 return _save(db, run, cancellation_error=str(exc), next_action="cancel_and_observe")
         # Advisory calls have no durable worker spool. Never kill a backend
         # PID or manufacture quiescence; observe the existing bounded call.
         return _observe(db, run)
-    if cp.get("phase") in {"selecting", "preparing"}:
+    return _stop_after_children(db, run)
+
+
+def _stop_after_children(db, run):
+    cp = run.checkpoint
+    if cp.get("phase") in PREPARING_PHASES:
         # The admitted planning call may still return a prepared lease. Its
         # owner sees stop_requested before dispatch and records/releases it.
         # On restart, recover the existing session's reservation first.
@@ -2644,13 +2896,18 @@ def _admission_guard(run_id):
     def guard(db, execution_id):
         run = db.query(LazyUsageRun).filter_by(id=run_id).with_for_update().one()
         return (run.state == "running" and not _budget_reason(run, reserved=True)
-                and run.checkpoint.get("in_flight_execution_id") == execution_id)
+                and execution_id in _pending(run))
     return guard
 
 
 def _recover_preparation(db, run):
-    lease = db.query(ParkLease).filter(ParkLease.session_id == run.id,
-                                     ParkLease.status.in_(("preparing", "active"))).first()
+    leases = db.query(ParkLease).filter(ParkLease.session_id == run.id,
+                                      ParkLease.status.in_(("preparing", "active")))
+    if _concurrency(run) > 1:
+        reserved = [child.context["lease"]["lease_id"] for child in _children(db, run)
+                    if child.context.get("lease")]
+        leases = leases.filter(ParkLease.id.notin_(reserved))
+    lease = leases.first()
     if lease:
         lease_id, status = lease.id, lease.status
         _save(db, run, lease={"lease_id": lease.id, "repo_id": lease.repo_id, "host_id": lease.host_id})
@@ -2661,6 +2918,122 @@ def _recover_preparation(db, run):
         _release_owned_lease(db, run)
     _checkpoint(run, phase="idle")
     return True
+
+
+def _recover_parallel_claim(db, run):
+    phase = run.checkpoint["phase"]
+    if phase not in PREPARING_PHASES or run.checkpoint.get("claim_until", "9999") > utcnow_naive().isoformat():
+        return False
+    if phase == "settling":
+        # Only idempotent finalisation/recovery can have crossed a boundary.
+        _checkpoint(run, phase="idle")
+        return True
+    return _recover_preparation(db, run)
+
+
+def _advisory_envelope(execution_id, ref, repo, host, provider, *, owned):
+    return EstateExecution(id=execution_id, objective=ref, executor="lazyusage-advisory",
+                           provider=provider or "local", repo_id=repo, host_id=host, lifecycle_state="running",
+                           worker_pid=os.getpid(), worktree_resolution="legacy_closed",
+                           advisory_ownership_json=estate_router.ADVISORY_OWNERSHIP_PENDING if owned else None)
+
+
+def _dispatch_advisory(db, run, execution_id, task, provider, dispatch):
+    task["_activation_deadline"] = (run.started_at.replace(tzinfo=timezone.utc) +
+                                    timedelta(seconds=run.budgets["max_seconds"])).isoformat()
+    if dispatch is not None:
+        task["_advisory_dispatch"] = dispatch
+    result_json, succeeded = None, False
+    try:
+        result = estate_router.run_task(task)
+        if task.get("zotero_snapshot"):
+            result = {**result, "zotero_snapshot": task["zotero_snapshot"]}
+        if _reported_usage(result) is None:
+            # As before, one synchronous dispatch was charged up front.
+            # Without a terminal response the owned row preserves unknown usage.
+            result = {**result, "usage": {"paid_calls": int(provider is not None), "tool_calls": 1}}
+        succeeded = bool(result.get("ok") and result.get("executed"))
+        exit_code = (result.get("execution") or {}).get("exit_code")
+        if dispatch is None or type(exit_code) is not int or exit_code >= 0:
+            result_json = json.dumps(result)
+    finally:
+        if dispatch is not None:
+            estate_write_lane.settle_advisory_dispatch(db, execution_id, dispatch,
+                                                     result_json=result_json, succeeded=succeeded)
+    if dispatch is None:
+        row = db.get(EstateExecution, execution_id)
+        row.lifecycle_state = "succeeded" if succeeded else "failed"
+        row.result_json = result_json
+        row.finished_at = utcnow_naive()
+        db.commit()
+
+
+def _dispatch_parallel(db, run, execution_id, task, meta, host, judge_id, fix):
+    context = {key: run.checkpoint.get(key) for key in CHILD_CONTEXT}
+    context.update(host_id=host, dependencies=sorted(_dependency_ids(meta)), exclusive_host=_exclusive_host(meta))
+    repo, task_id = context["wip_item"]
+    provider, write = context["dispatch_provider"], context["dispatch_write"]
+    child = LazyUsageChild(execution_id=execution_id, run_id=run.id, repo_id=repo, task_id=task_id,
+                           revision=context["task_revision"], context=context,
+                           token_reservation=UNMEASURED_WRITE_TOKEN_ESTIMATE if write else UNMEASURED_TOKEN_ESTIMATE)
+    db.add(child)
+    if not write:
+        db.add(_advisory_envelope(execution_id, context["task_ref"], task["repo"], host, provider, owned=True))
+    _save(db, run, phase="idle", lease=None, next_action="observe",
+          in_flight_execution_ids=[*_pending(run), execution_id], slot_retry_at=None)
+
+    # The planning cursor is free. Other advances can observe or reserve an
+    # independent slot while this bounded call is outside the transaction.
+    if not write:
+        _dispatch_advisory(db, run, execution_id, task, provider, estate_router.AdvisoryDispatch(execution_id))
+        return _observe(db, run, execution_id)
+    result = _submit_write(run, execution_id, task, host)
+    run = _load(db, run.id)
+    if execution_id not in _pending(run):
+        db.commit()
+        return run_dict(run)
+    if not result.get("execution_id"):
+        _close_unstarted_write(db, child, result)
+        if fix:
+            row = db.get(RoutingDecision, judge_id)
+            row.status, row.escalation_reason = "fix_ready", json.dumps(fix)
+    elif result["execution_id"] != execution_id:
+        # The lease lane found an unresolved execution. Keep this slot and
+        # its lease fenced until ownership is independently reconciled.
+        return _save(db, run, next_action="reconcile_write_admission",
+                     dispatch_error="lease returned a different execution id")
+    db.commit()
+    return _observe(db, run, execution_id)
+
+
+def _submit_write(run, execution_id, task, host):
+    return estate_router.execute_write_via_worker(
+        task["objective"], repo_id=task["repo"], host_id=host,
+        execution_id=execution_id, admission_guard=_admission_guard(run.id), wait_timeout=0,
+        deadline_at=run.started_at + timedelta(seconds=run.budgets["max_seconds"]),
+        timeout=max(1, min(1800, run.budgets["max_seconds"] -
+                          (utcnow_naive() - run.started_at).total_seconds())))
+
+
+def _observe_children(db, run):
+    child_ids = _pending(run)
+    db.commit()
+    for execution_id in child_ids:
+        _observe(db, run, execution_id)
+    return _load(db, run.id)
+
+
+def _collect_late_usage(db, run):
+    pending = []
+    for execution_id in run.checkpoint.get("usage_accounting_pending_ids", []):
+        execution = db.get(EstateExecution, execution_id, populate_existing=True)
+        usage = _reported_usage(_json_record(execution.result_json)) if execution else None
+        if usage is None:
+            pending.append(execution_id)
+        else:
+            _charge(run, paid_calls=max(0, usage["paid_calls"] - 1), tool_calls=max(0, usage["tool_calls"] - 1))
+    _checkpoint(run, usage_accounting_pending_ids=pending)
+    return pending
 
 
 def advance(db, run_id):
@@ -2679,6 +3052,35 @@ def advance(db, run_id):
     if run.state in {"stop_requested", "stopping"}:
         db.commit()
         return _stop(db, run)
+    parallel = _concurrency(run) > 1
+    if parallel:
+        if _pending(run) and _budget_reason(run, reserved=True) == "max_seconds":
+            run.state = "stop_requested"
+            _save(db, run, pending_terminal="budget_exhausted", budget_reason="max_seconds")
+            return _stop(db, run)
+        if cp.get("phase") in PREPARING_PHASES:
+            if not _recover_parallel_claim(db, run):
+                db.commit()
+                return run_dict(run)
+            if cp.get("phase") != "settling":
+                return _park(db, run, "interrupted planning; reconcile before resume", automatic=False)
+        run = _observe_children(db, run)
+        cp = run.checkpoint
+        if (run.state in TERMINAL or run.state in {"stop_requested", "stopping"}
+                or cp["phase"] in PREPARING_PHASES or len(_pending(run)) >= _concurrency(run)):
+            db.commit()
+            return run_dict(run)
+        if _pending(run) and (_budget_reason(run) or cp.get("slot_retry_at", "") and
+                              cp["slot_retry_at"] > utcnow_naive().isoformat()):
+            # A fully committed budget is normal while children are running.
+            # Settle them before ending the activation.
+            db.commit()
+            return run_dict(run)
+        if cp.get("usage_accounting_pending_ids") and _collect_late_usage(db, run):
+            if run.state == "paused" and cp.get("pause_reason") == "operator":
+                return _save(db, run)
+            return _park(db, run, "existing execution child usage remains unknown; dispatch fenced")
+        cp = run.checkpoint
     if cp.get("in_flight_execution_id"):
         reason = _budget_reason(run, reserved=True)
         if reason:
@@ -2709,7 +3111,7 @@ def advance(db, run_id):
         reason = _budget_reason(run)
         if reason:
             return _budget_end(db, run, reason)
-    if cp.get("phase") in {"selecting", "preparing", "dispatching"}:
+    if cp.get("phase") in PREPARING_PHASES:
         # A competing advance, or interrupted pre-dispatch work. It cannot
         # safely issue anything while the owner may still be alive.
         due = cp.get("claim_until")
@@ -2720,12 +3122,16 @@ def advance(db, run_id):
         return run_dict(run)
     run.state = "running"
     _charge(run, tool_calls=1)
-    _save(db, run, phase="selecting", next_action="refresh_frontier",
-          claim_until=(utcnow_naive() + timedelta(seconds=RECHECK_SECONDS)).isoformat())
+    claim = _claim_deadline()
+    _save(db, run, phase="selecting", next_action="refresh_frontier", claim_until=claim)
+    admitted_id = None
     try:
         _recover_orphan_leases(db, run)
         frontier = _fix_round_frontier(db, run, refresh_frontier(run.repo_scope))
         wip = _reconcile_wip(db, run, frontier)
+        children = _children(db, run) if parallel else []
+        if children:
+            frontier = {**frontier, "_children": children}
         digest = _digest(frontier)
         _save(db, run, last_frontier_digest=digest)
         # Opt-in bounded cognitive step: one advisory plan per unchanged
@@ -2734,13 +3140,16 @@ def advance(db, run_id):
         # happen, so a plain activation pays nothing extra for it.
         evidence = (candidate_evidence(frontier, run)
                     if (run.checkpoint.get("coordinator") or {}).get("enabled") else None)
-        plan = coordinator.coordinator_step(db, run, frontier, digest, evidence)
+        # Workers already hold budget and provider reservations. Reuse the
+        # advisory ranking without admitting another coordinator call.
+        plan = ({"order": run.checkpoint.get("coordinator_order")} if children else
+                coordinator.coordinator_step(db, run, frontier, digest, evidence))
         skips = {}
         development_inputs = _development_inputs(frontier)
         selection = {**frontier, "_selection_skips": skips, "_development_inputs": development_inputs, "_wip": wip}
         chosen = _choose(selection, run, plan)
         candidates, refused, reports = ([], {}, [])
-        if chosen is None and frontier["roots"]:
+        if chosen is None and frontier["roots"] and not children:
             candidates, refused, reports = _stage_development(frontier, run, skips, development_inputs)
         # Selection records skipped reasons, one-off handoff entries and reconciled
         # owed reviews on the checkpoint. Only that evidence is carried across a reload:
@@ -2750,6 +3159,9 @@ def advance(db, run_id):
         evidence_cp = {key: run.checkpoint[key] for key in ("skipped", "ledger", "owed_reviews", "wip_denials")
                        if key in run.checkpoint}
         run = _load(db, run.id)
+        if parallel and (run.checkpoint.get("claim_until") != claim or run.checkpoint["phase"] != "selecting"):
+            db.commit()
+            return run_dict(run)
         if run.state != "running":
             return _save(db, run, phase="idle", **evidence_cp)
         _checkpoint(run, **evidence_cp)
@@ -2757,6 +3169,8 @@ def advance(db, run_id):
             _checkpoint(run, development_proposals=candidates, development_refusals=refused,
                         development_history=development.remember(run.checkpoint, candidates, utcnow_naive()))
         if chosen is None:
+            if children:
+                return _save(db, run, phase="idle", next_action="observe", slot_retry_at=_claim_deadline())
             triage = {}
             for report in reports:
                 repo = report["repo"]
@@ -2778,6 +3192,15 @@ def advance(db, run_id):
             return _finish(db, run, "budget_exhausted", reason) if reason else _park(
                 db, run, "no eligible frontier; recheck on frontier, authority or provider change")
         record, meta, task, write, host, provider, revision, kind, scope = chosen
+        if parallel:
+            reason = _parallel_blocker(run, _children(db, run), record, meta, write, host, provider)
+            if reason:
+                return _save(db, run, phase="idle", next_action="refresh_frontier",
+                             skipped={**run.checkpoint.get("skipped", {}), record["ref"]: reason})
+            if run.counters["tool_calls"] + (3 if write else 2) > _effective_budgets(run)["max_tool_calls"]:
+                if children:
+                    return _save(db, run, phase="idle", next_action="observe", slot_retry_at=_claim_deadline())
+                return _budget_end(db, run, "max_tool_calls")
         judge_id = record.get("fix_round_id")
         fix = _fix_dispatch_evidence(db, run, judge_id) if judge_id else None
         if judge_id and fix is None:
@@ -2820,8 +3243,15 @@ def advance(db, run_id):
             lease = park_lease_ops.park_with_worktree(record["repo_id"], host, branch, session_id=run.id,
                                                      **({"base_ref": fix["head_sha"]} if fix else {}))
             run = _load(db, run.id)
+            if parallel and (run.checkpoint.get("claim_until") != claim or run.checkpoint["phase"] != "preparing"):
+                db.commit()
+                park_lease_ops.release_repo(record["repo_id"], host, expected_lease_id=lease["lease_id"])
+                return run_dict(run)
             _save(db, run, lease={k: lease[k] for k in ("lease_id", "repo_id", "host_id")})
             if run.state != "running":
+                if parallel:
+                    _release_owned_lease(db, run)
+                    return _save(db, run, phase="idle")
                 return _stop(db, run) if run.state in {"stop_requested", "stopping"} else _save(db, run, phase="idle")
             if fix and lease.get("head_sha") != fix["head_sha"]:
                 return _defer_fix_dispatch(db, run, record["ref"], revision, "fix_round_worktree_head_mismatch",
@@ -2849,14 +3279,25 @@ def advance(db, run_id):
             return _defer_fix_dispatch(db, run, record["ref"], revision,
                                        "fix_round_evidence_changed_during_preparation", release=True)
         run = _load(db, run.id)
+        if parallel and (run.checkpoint.get("claim_until") != claim or run.checkpoint["phase"] != "preparing"):
+            db.commit()
+            return run_dict(run)
         reason = _budget_reason(run)
-        if not reason and _token_headroom_exhausted(run, provider, write):
+        if not reason and _token_headroom_exhausted(
+                run, provider, write, reserved=sum(c.token_reservation for c in children)):
             reason = "max_tokens"       # the conservative estimate of this dispatch would cross the ceiling
         if reason:
             _release_owned_lease(db, run)
+            if parallel and _pending(run):
+                return _save(db, run, phase="idle", next_action="observe", slot_retry_at=_claim_deadline())
             return _budget_end(db, run, reason)
         if run.state != "running":
+            if parallel and write:
+                _release_owned_lease(db, run)
             return _save(db, run, phase="idle")
+        if parallel and not write and not estate_router.owns_advisory_on_lab(host):
+            return _save(db, run, phase="idle", next_action="refresh_frontier",
+                         skipped={**run.checkpoint.get("skipped", {}), record["ref"]: "advisory_ownership_unavailable"})
         if provider and not estate_router.provider_allows_dispatch(provider).get("allowed"):
             _checkpoint(run, phase="idle")
             _release_owned_lease(db, run)
@@ -2884,14 +3325,12 @@ def advance(db, run_id):
         # Charge BEFORE dispatch, preserving spent calls across crashes.
         _charge(run, tool_calls=1, paid_calls=int(provider is not None))
         _bind_wip_execution(db, run, meta, revision, execution_id)
+        if parallel:
+            admitted_id = execution_id
+            return _dispatch_parallel(db, run, execution_id, task, meta, host, judge_id, fix)
         _save(db, run, phase="dispatching", in_flight_execution_id=execution_id, next_action="observe")
         if write:
-            result = estate_router.execute_write_via_worker(
-                task["objective"], repo_id=task["repo"], host_id=host,
-                execution_id=execution_id, admission_guard=_admission_guard(run.id), wait_timeout=0,
-                deadline_at=run.started_at + timedelta(seconds=run.budgets["max_seconds"]),
-                timeout=max(1, min(1800, run.budgets["max_seconds"] -
-                                  (utcnow_naive() - run.started_at).total_seconds())))
+            result = _submit_write(run, execution_id, task, host)
             run = _load(db, run.id)
             if run.state in TERMINAL or run.checkpoint.get("in_flight_execution_id") != execution_id:
                 # A concurrent stop/observer may already have settled this
@@ -2911,51 +3350,26 @@ def advance(db, run_id):
             _checkpoint(run, in_flight_execution_id=None, phase="idle")
             _release_owned_lease(db, run)
             return _save(db, run)
-        # Read-only execution still goes through the canonical router. The
-        # durable envelope fences replay if this synchronous call loses its
-        # response. Reconciliation never dispatches this envelope again.
+        # The legacy serial path retains its cursor and advisory handling.
         run = _load(db, run.id)
         if run.state != "running":
             return _save(db, run, in_flight_execution_id=None, phase="idle")
         dispatch = estate_router.AdvisoryDispatch(execution_id) if estate_router.owns_advisory_on_lab(host) else None
-        db.add(EstateExecution(id=execution_id, objective=record["ref"], executor="lazyusage-advisory",
-                               provider=provider or "local", repo_id=task["repo"], host_id=host,
-                               lifecycle_state="running", worker_pid=os.getpid(), worktree_resolution="legacy_closed",
-                               advisory_ownership_json=estate_router.ADVISORY_OWNERSHIP_PENDING if dispatch else None))
+        db.add(_advisory_envelope(execution_id, record["ref"], task["repo"], host, provider, owned=dispatch is not None))
         db.commit()
-        task["_activation_deadline"] = (run.started_at.replace(tzinfo=timezone.utc) +
-                                        timedelta(seconds=run.budgets["max_seconds"])).isoformat()
-        if dispatch is not None:
-            task["_advisory_dispatch"] = dispatch
-        result_json, succeeded = None, False
-        try:
-            result = estate_router.run_task(task)
-            if task.get("zotero_snapshot"):
-                result = {**result, "zotero_snapshot": task["zotero_snapshot"]}
-            if _reported_usage(result) is None:
-                # As before, one synchronous dispatch was charged up front.
-                # Without a terminal response the owned row preserves unknown usage.
-                result = {**result, "usage": {"paid_calls": int(provider is not None), "tool_calls": 1}}
-            succeeded = bool(result.get("ok") and result.get("executed"))
-            exit_code = (result.get("execution") or {}).get("exit_code")
-            if dispatch is None or type(exit_code) is not int or exit_code >= 0:
-                result_json = json.dumps(result)
-        finally:
-            if dispatch is not None:
-                estate_write_lane.settle_advisory_dispatch(db, execution_id, dispatch,
-                                                         result_json=result_json, succeeded=succeeded)
-        if dispatch is None:
-            row = db.get(EstateExecution, execution_id)
-            row.lifecycle_state = "succeeded" if succeeded else "failed"
-            row.result_json = result_json
-            row.finished_at = utcnow_naive()
-            db.commit()
+        _dispatch_advisory(db, run, execution_id, task, provider, dispatch)
         return _observe(db, run)
     except Exception as exc:
         db.rollback()
         run = _load(db, run_id)
         # Never store exception text: it can contain a task prompt or secrets.
         # Provider diagnostics are recorded only by the explicit quota path.
+        if parallel and admitted_id:
+            if admitted_id in _pending(run):
+                return _save(db, run, dispatch_error=type(exc).__name__)
+            if run.checkpoint.get("claim_until") != claim:
+                db.commit()
+                return run_dict(run)
         _failure(run, type(exc).__name__, scope=_task_scope(run))
         if run.checkpoint.get("in_flight_execution_id"):
             return _park(db, run, "dispatch observation required after " + type(exc).__name__, automatic=False)
@@ -3210,11 +3624,40 @@ def lifecycle_tick():
 
 async def lazy_usage_lifecycle_loop():
     """Observer by default; only an explicit persisted activation permits work."""
-    while True:
+    def advance_second_slot():
+        from core.database import SessionLocal
+        with SessionLocal() as db:
+            run = db.query(LazyUsageRun).filter(LazyUsageRun.state.notin_(TERMINAL)).first()
+            if run is None or _concurrency(run) == 1 or not _pending(run) or run.checkpoint["phase"] != "idle":
+                return None
+            return advance(db, run.id)
+
+    async def tick(action):
         try:
-            await asyncio.to_thread(lifecycle_tick)
-        except asyncio.CancelledError:
-            raise
+            return await asyncio.to_thread(action)
         except Exception:
             log.exception("lazy usage observation failed; retry on next bounded tick")
-        await asyncio.sleep(LOOP_SECONDS)
+
+    primary = secondary = None
+    try:
+        while True:
+            if primary is None:
+                primary = asyncio.create_task(tick(lifecycle_tick))
+            done, _ = await asyncio.wait({primary}, timeout=1)
+            if not done:
+                # An owned advisory can block the primary tick in the router.
+                # The second advance shares the same persisted admission
+                # fence and leaves estate-wide maintenance to the primary.
+                if secondary is None or secondary.done():
+                    secondary = asyncio.create_task(tick(advance_second_slot))
+                continue
+            view = primary.result() or {}
+            spare_slot = (view.get("max_concurrent_executions") == 2 and view.get("state") == "running"
+                          and len(view["in_flight_execution_ids"]) == 1
+                          and not view["checkpoint"].get("slot_retry_at"))
+            primary = None
+            await asyncio.sleep(1 if spare_slot else LOOP_SECONDS)
+    finally:
+        for task in (primary, secondary):
+            if task is not None and not task.done():
+                task.cancel()
