@@ -182,7 +182,7 @@ stage id, not on "the only pending entry".
 `tests/test_estate_worker_units_live.py::test_u67_real_unit_setsid_grandchild_keeps_the_cgroup_populated` failed once in
 the C4 full suite and passed on 5 reruns across two commits, and the next full suite at the same commit passed (11217); no changed file
 touches it. The cause is not established.
-Effect: full-suite gates stop reporting timing noise as failures.
+Effect: full-suite gates stop failing on a test failure that does not reproduce on rerun.
 Sketch: retry live-unit tests once, or run them outside the full-suite gate.
 
 ## Context numbers at writing time
