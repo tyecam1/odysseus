@@ -183,19 +183,43 @@ def codex_route(monkeypatch):
 SPENT = {"provider": "codex", "why": "the 5-hour window is nearly spent", "resets_at": FIVE_RESET, "used_percent": 99.0}
 
 
-def test_a_spent_window_parks_the_run_without_dispatching_and_it_resumes_when_the_window_refills(db, frontier, monkeypatch):  # noqa: F811
+def spend_after_selection(monkeypatch, state):
+    """The window closes between choosing the card and dispatching it, so only the pre-dispatch backstop sees it."""
+    real_assess, once = rt._assess, []
+
+    def assess_then_spend(*args, **kw):
+        verdict = real_assess(*args, **kw)
+        if not once:                                                         # only the first selection; a refill sticks
+            once.append(1)
+            state["block"] = SPENT
+        return verdict
+
+    monkeypatch.setattr(rt, "_assess", assess_then_spend)
+
+
+# A spent window is seen at selection (the card is skipped as provider_usage_window; with nothing else admissible the
+# run parks) or, if it closes after selection, by the pre-dispatch backstop. Both park without dispatching.
+@pytest.mark.parametrize("when", ["at_selection", "after_selection"])
+def test_a_spent_window_parks_the_run_without_dispatching_and_it_resumes_when_the_window_refills(db, frontier, monkeypatch, when):  # noqa: F811
     add, _ = frontier
     add("a")
     codex_route(monkeypatch)
     run_id = activate(db)
-    state = {"block": SPENT}
+    state = {"block": SPENT if when == "at_selection" else None}
     dispatched = []
     monkeypatch.setattr(rt, "_usage_block", lambda provider, write: state["block"])
+    if when == "after_selection":
+        spend_after_selection(monkeypatch, state)
     monkeypatch.setattr(estate_router, "run_task", lambda task: dispatched.append(task) or read_result())
     view = rt.advance(db, run_id)
     cp = view["checkpoint"]
     assert view["state"] == "paused" and "usage window" in cp["pause_reason"]
-    assert cp["usage_block"]["resets_at"] == FIVE_RESET and cp["next_action"] == "event_recheck"
+    assert cp["next_action"] == "event_recheck"
+    if when == "after_selection":
+        assert cp["usage_block"]["resets_at"] == FIVE_RESET
+    else:
+        assert not cp.get("usage_block")                                     # a selection skip is not a backstop park
+        assert view["counters"].get("no_delivery_turns", 0) == 0             # a wait is never an empty turn
     assert cp["in_flight_execution_id"] is None and db.query(ParkLease).count() == 0
     wait = datetime.fromisoformat(cp["recheck_at"]) - utcnow_naive()
     assert timedelta(seconds=rt.USAGE_RECHECK_SECONDS - 60) < wait <= timedelta(seconds=rt.USAGE_RECHECK_SECONDS)
@@ -218,7 +242,8 @@ def test_the_gate_is_really_consulted_with_the_provider_and_the_write_flag(db, f
     monkeypatch.setattr(rt, "_usage_block", lambda provider, write: seen.append((provider, write)))
     monkeypatch.setattr(estate_router, "run_task", lambda task: read_result())
     rt.advance(db, run_id)
-    assert seen == [("codex", False)]
+    # Consulted at selection and again before dispatch, always for this provider and this read-only card.
+    assert seen and set(seen) == {("codex", False)}
 
 
 def test_a_reading_that_cannot_be_taken_never_stops_a_dispatch(db, frontier, monkeypatch):  # noqa: F811
@@ -235,22 +260,34 @@ def test_a_reading_that_cannot_be_taken_never_stops_a_dispatch(db, frontier, mon
     monkeypatch.setattr(pu, "dispatch_block", explode)
     monkeypatch.setattr(estate_router, "run_task", lambda task: dispatched.append(task) or read_result())
     rt.advance(db, run_id)
-    assert called == ["codex"] and dispatched                                # the gate ran, failed, and did not block
+    assert called and set(called) == {"codex"} and dispatched                # the gate ran (at selection and before dispatch), failed, and never blocked
 
 
-def test_an_operator_pause_made_during_the_park_is_never_turned_into_a_timed_recheck(db, frontier, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("when", ["at_selection", "after_selection"])
+def test_an_operator_pause_made_during_the_park_is_never_turned_into_a_timed_recheck(db, frontier, monkeypatch, when):  # noqa: F811
     add, _ = frontier
     add("a")
     codex_route(monkeypatch)
     run_id = activate(db)
-    real_release = rt._release_owned_lease
+    state = {"block": SPENT if when == "at_selection" else None}
+    if when == "after_selection":
+        real_release = rt._release_owned_lease
 
-    def release_then_operator_pauses(session, run):
-        real_release(session, run)
-        rt.pause_run(session, run_id, "operator")                              # the race window of the review
+        def release_then_operator_pauses(session, run):
+            real_release(session, run)
+            rt.pause_run(session, run_id, "operator")                          # the race window of the review
 
-    monkeypatch.setattr(rt, "_release_owned_lease", release_then_operator_pauses)
-    monkeypatch.setattr(rt, "_usage_block", lambda provider, write: SPENT)
+        monkeypatch.setattr(rt, "_release_owned_lease", release_then_operator_pauses)
+        spend_after_selection(monkeypatch, state)
+    else:
+        real_park = rt._park
+
+        def operator_pauses_then_park(session, run, *args, **kw):
+            rt.pause_run(session, run_id, "operator")                          # the same race, in the selection park
+            return real_park(session, run, *args, **kw)
+
+        monkeypatch.setattr(rt, "_park", operator_pauses_then_park)
+    monkeypatch.setattr(rt, "_usage_block", lambda provider, write: state["block"])
     monkeypatch.setattr(estate_router, "run_task", lambda task: pytest.fail("nothing may be dispatched"))
     view = rt.advance(db, run_id)
     assert view["state"] == "paused" and view["checkpoint"]["pause_reason"] == "operator"
