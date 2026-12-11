@@ -652,6 +652,40 @@ def _advisory_group_empty(record: dict) -> bool:
     return False
 
 
+def _fork_count() -> int:
+    with open("/proc/stat", encoding="ascii") as stat:
+        for line in stat:
+            if line.startswith("processes "):
+                return int(line.split()[1])
+    raise ValueError("kernel fork count is unavailable")
+
+
+def _advisory_session_empty(record: dict) -> bool:
+    if not _advisory_group_empty(record):
+        return False
+    # MCP subprocesses can move to another group without leaving the
+    # provider session, and can survive reparenting after its leader exits.
+    # A fork during the scan can replace a departing member with one we
+    # already passed. Retry such a scan rather than treating it as proof.
+    try:
+        forks = _fork_count()
+        for entry in os.listdir("/proc"):
+            if not entry.isdecimal():
+                continue
+            try:
+                process = _router._advisory_process(int(entry))
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            # A thread-group leader can already be a zombie while other
+            # threads in the same process are still running.
+            if (process["sid"] == record["pid"]
+                    and (process["state"] not in {"Z", "X"} or process["threads"] > 1)):
+                return False
+        return forks == _fork_count()
+    except (OSError, ValueError, IndexError):
+        return False
+
+
 def _advisory_controller_gone(record: dict) -> bool:
     pid = record["controller_pid"]
     try:
@@ -707,19 +741,24 @@ def _advisory_recovery(row) -> tuple[bool, str]:
     if here["pid_namespace"] != record["pid_namespace"]:
         return False, "advisory PID namespace could not be verified"
     if record.get("released") is not True and not _advisory_controller_gone(record):
+        # A live shared controller can lose a dispatch without dying. The
+        # deadline lets us accept exit proof, but grants no signal authority.
+        if (row.result_json is None and row.execution_deadline_at is not None
+                and _now() >= row.execution_deadline_at and _advisory_session_empty(record)):
+            return True, "advisory session exited without a terminal result by its deadline"
         return False, row.error or "former advisory controller may still own the call"
-    if _advisory_group_empty(record):
-        return True, "advisory process group exited before terminal persistence"
+    if _advisory_session_empty(record):
+        return True, "advisory session exited before terminal persistence"
     if not _signal_verified_advisory_group(record):
-        if _advisory_group_empty(record):
-            return True, "advisory process group exited before terminal persistence"
-        return False, "advisory process group has no verified signal binding or exit proof"
+        if _advisory_session_empty(record):
+            return True, "advisory session exited before terminal persistence"
+        return False, "advisory has no verified signal binding or session exit proof"
     deadline = time.monotonic() + 1.0
-    while not _advisory_group_empty(record):
+    while not _advisory_session_empty(record):
         if time.monotonic() >= deadline:
-            return False, "advisory process group exit has not been proven after signalling"
+            return False, "advisory session exit has not been proven after signalling"
         time.sleep(0.05)
-    return True, "orphaned advisory process group stopped after controller exit"
+    return True, "orphaned advisory session stopped after controller exit"
 
 
 def _write_advisory_outcome(db, row, *, settled: bool, reason: Optional[str],
@@ -728,6 +767,10 @@ def _write_advisory_outcome(db, row, *, settled: bool, reason: Optional[str],
     if settled:
         fields.update(finished_at=_now(), result_json=result_json,
                       lifecycle_state=("interrupted" if result_json is None else "succeeded" if succeeded else "failed"))
+        if result_json is None:
+            record = _recorded_advisory(_advisory_record(row.advisory_ownership_json))
+            if record is not None and record.get("released") is not True:
+                fields["advisory_ownership_json"] = json.dumps({**record, "released": True}, separators=(",", ":"))
     elif row.error == reason:
         return False
     updated = _router._advisory_update(db, row.id, row.advisory_ownership_json, **fields)
@@ -747,18 +790,23 @@ def settle_advisory_dispatch(db, execution_id: str, dispatch, *, result_json: Op
         if not dispatch.acknowledged:
             result_json = None
         deadline = time.monotonic() + ADVISORY_SETTLE_GRACE_SECONDS
-        settled = _advisory_group_empty(record)
+        settled = _advisory_session_empty(record)
         while not settled and time.monotonic() < deadline:
             time.sleep(0.05)
-            settled = _advisory_group_empty(record)
-        if not settled:  # released: recovery settles on group exit and keeps the result
+            settled = _advisory_session_empty(record)
+        if not settled:  # Recovery settles on session exit and keeps the attested result.
             released = {**record, "released": True, "succeeded": bool(succeeded and result_json is not None)}
             _router._advisory_update(db, row.id, row.advisory_ownership_json, result_json=result_json,
                                      advisory_ownership_json=json.dumps(released, separators=(",", ":")),
-                                     error="advisory process group exit could not be proven")
+                                     error="advisory session exit could not be proven")
             db.commit()
             return
         reason = "advisory backend exited without a terminal result" if result_json is None else None
+    elif ownership.get("state") == "launching" and dispatch.started:
+        # This CAS fences the exact launching record. The worker has to
+        # replace it on a running row before it can open the provider gate.
+        settled, reason = True, "advisory backend launch was not recorded"
+        result_json = None
     elif (row.advisory_ownership_json == _router.ADVISORY_OWNERSHIP_PENDING and not dispatch.started
           or dispatch.acknowledged and ownership.get("state") == "starting"):
         # Only this dispatch can prove that it refused before attempting a
@@ -767,6 +815,7 @@ def settle_advisory_dispatch(db, execution_id: str, dispatch, *, result_json: Op
         reason = None if settled else "advisory ownership is pending or unverified"
     elif ownership.get("state") == "not_launched":
         settled = True
+        succeeded = succeeded and dispatch.acknowledged
         reason = None if result_json is not None else "advisory backend was not launched"
     else:
         settled, reason = False, "advisory ownership is pending or unverified"

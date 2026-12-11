@@ -6,6 +6,8 @@ break when the real estate/models registries change, and don't depend on
 this machine's actual hostname/tailnet state.
 """
 import json
+import os
+import signal
 import socket
 import subprocess
 import sys
@@ -1770,6 +1772,109 @@ worker._SPOOL_ROOT = Path({str(tmp_path / 'spool')!r})
         row = db.get(EstateExecution, "advisory")
         assert row.lifecycle_state == ("succeeded" if exit_code == 0 else "failed")
         assert json.loads(row.result_json) == result
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="requires Linux advisory process ownership")
+@pytest.mark.parametrize("escape_group", [False, True])
+def test_owned_worker_timeout_releases_until_provider_session_exits(
+    fixture_config, runtime_db, monkeypatch, tmp_path, escape_group,
+):
+    from core.database import EstateExecution, get_db_session
+    from src import estate_write_lane as lane
+    from src.estate_worker_client import WorkerTransportError
+
+    with get_db_session() as db:
+        db.add(EstateExecution(id="hung-worker", objective="synthetic", executor="lazyusage-advisory",
+                               provider="codex", host_id="test-lab", repo_id="test-repo", lifecycle_state="running",
+                               advisory_ownership_json=estate_router.ADVISORY_OWNERSHIP_PENDING))
+    dispatch = estate_router.AdvisoryDispatch("hung-worker")
+    child_ready, child_exit = tmp_path / "child-ready", tmp_path / "child-exit"
+    backend_code = """
+import os, sys, time
+from pathlib import Path
+if sys.argv[1] == 'True':
+    if os.fork() == 0:
+        os.setpgid(0, 0)
+        marker = Path(sys.argv[2]).with_suffix('.tmp')
+        marker.write_text(str(os.getpid()))
+        marker.replace(sys.argv[2])
+        while not Path(sys.argv[3]).exists():
+            time.sleep(0.01)
+        os._exit(0)
+sys.stdin.read()
+"""
+    own_worker = []
+    group_probe = os.killpg
+
+    def refuse_numeric_signal(pid, sig):
+        pytest.fail(f"unexpected numeric PID signal {sig} to {pid}")
+
+    def probe_only(pgid, sig):
+        assert sig == 0
+        return group_probe(pgid, sig)
+
+    def spawn_hanging_worker(argv, *, claim, **kwargs):
+        assert claim is None and argv[-2] == dispatch.execution_id
+        starting = argv[-1]
+        ownership = json.loads(starting)
+        launching = estate_router._advance_advisory_ownership(dispatch.execution_id, starting,
+                                                             {**ownership, "state": "launching"})
+        estate_router._advance_advisory_ownership(dispatch.execution_id, launching, {
+            **ownership, "state": "recorded", "pid": backend.pid, "pgid": backend.pid,
+            "start_ticks": identity["start_ticks"], "proc_inode": identity["proc_inode"],
+        })
+        # Preserve the real worker's deadline bootstrap, then hang instead
+        # of entering the worker main function.
+        bootstrap, _, _ = argv[2].partition("from src.estate_router import")
+        proc = subprocess.Popen([*argv[:2], bootstrap + "time.sleep(30)", *argv[3:]], **kwargs)
+        own_worker.append(proc)
+        return proc
+
+    monkeypatch.setattr(estate_router, "_ADVISORY_TRANSPORT_MARGIN_SECONDS", 0.1)
+    monkeypatch.setattr(lane, "ADVISORY_SETTLE_GRACE_SECONDS", 0)
+    monkeypatch.setattr(lane, "_signal_verified_advisory_group", lambda record: False)
+    with subprocess.Popen([sys.executable, "-c", backend_code, str(escape_group), str(child_ready), str(child_exit)],
+                          stdin=subprocess.PIPE, start_new_session=True) as backend:
+        try:
+            identity = estate_router._advisory_process(backend.pid)
+            if escape_group:
+                timeout = time.monotonic() + 5
+                while not child_ready.exists() and time.monotonic() < timeout:
+                    time.sleep(0.01)
+                child_pid = int(child_ready.read_text())
+                assert os.getsid(child_pid) == backend.pid and os.getpgid(child_pid) == child_pid
+                backend.stdin.close()
+                assert backend.wait(timeout=5) == 0
+                with pytest.raises(ProcessLookupError):
+                    group_probe(backend.pid, 0)
+            monkeypatch.setattr(estate_router, "_spawn_advisory_backend", spawn_hanging_worker)
+            with monkeypatch.context() as patch:
+                patch.setattr(os, "kill", refuse_numeric_signal)
+                patch.setattr(os, "killpg", probe_only)
+                with pytest.raises(WorkerTransportError, match="TimeoutExpired"):
+                    estate_router._call_owned_advisory("test-lab", {"kind": "codex-readonly"},
+                                                      dispatch, deadline_s=0.5)
+                assert own_worker[0].wait(timeout=5) == -signal.SIGALRM
+                assert dispatch.started and not dispatch.acknowledged
+                with get_db_session() as db:
+                    lane.settle_advisory_dispatch(db, dispatch.execution_id, dispatch, result_json=None, succeeded=False)
+                    row = db.get(EstateExecution, dispatch.execution_id)
+                    assert row.lifecycle_state == "running" and row.result_json is None
+                    assert row.execution_deadline_at is not None
+                    assert json.loads(row.advisory_ownership_json)["released"] is True
+                    assert lane._reconcile_legacy(db, EstateExecution) == 0
+        finally:
+            child_exit.touch()
+            backend.stdin.close()
+        assert backend.wait(timeout=5) == 0
+    with monkeypatch.context() as patch, get_db_session() as db:
+        patch.setattr(os, "kill", refuse_numeric_signal)
+        patch.setattr(os, "killpg", probe_only)
+        timeout = time.monotonic() + 5
+        while lane._reconcile_legacy(db, EstateExecution) == 0 and time.monotonic() < timeout:
+            time.sleep(0.01)
+        row = db.get(EstateExecution, dispatch.execution_id)
+        assert row.lifecycle_state == "interrupted" and row.finished_at is not None and row.result_json is None
 
 
 def test_dispatch_read_only_without_repo_field_passes_no_repo_id(fixture_config, monkeypatch):

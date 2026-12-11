@@ -31,9 +31,12 @@ import hashlib
 import json
 import os
 import re
+import signal
 import socket
 import subprocess
 import sys
+import threading
+import time
 import uuid
 from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
@@ -2260,6 +2263,7 @@ def _resolve_paid_provider(alias: Optional[str], *, explicit_provider: Optional[
 
 
 ADVISORY_OWNERSHIP_PENDING = '{"state":"pending"}'
+_ADVISORY_TRANSPORT_MARGIN_SECONDS = 15.0
 _advisory_backend_claim: Optional[tuple[str, str]] = None
 
 
@@ -2294,7 +2298,7 @@ def _advisory_proc_identity(proc_fd: int) -> dict:
     with os.fdopen(os.open("stat", os.O_RDONLY, dir_fd=proc_fd)) as stat:
         fields = stat.read().rsplit(")", 1)[1].split()
     return {"state": fields[0], "ppid": int(fields[1]), "pgid": int(fields[2]),
-            "sid": int(fields[3]), "start_ticks": int(fields[19]),
+            "sid": int(fields[3]), "threads": int(fields[17]), "start_ticks": int(fields[19]),
             "proc_inode": os.fstat(proc_fd).st_ino}
 
 
@@ -2315,12 +2319,12 @@ def _advisory_update(db, execution_id: str, expected: str, **fields) -> bool:
     ).update(fields, synchronize_session=False))
 
 
-def _advance_advisory_ownership(execution_id: str, expected: str, ownership: dict) -> str:
+def _advance_advisory_ownership(execution_id: str, expected: str, ownership: dict, **fields) -> str:
     from core.database import get_db_session
 
     encoded = json.dumps(ownership, separators=(",", ":"))
     with get_db_session() as db:
-        if not _advisory_update(db, execution_id, expected, advisory_ownership_json=encoded, error=None):
+        if not _advisory_update(db, execution_id, expected, advisory_ownership_json=encoded, error=None, **fields):
             raise _AdvisoryClaimRefused("advisory execution id already used or not admitted")
     return encoded
 
@@ -2333,7 +2337,7 @@ class AdvisoryDispatch:
         self.started = False
         self.acknowledged = False
 
-    def start(self, host_id: str) -> str:
+    def start(self, host_id: str, *, deadline_at: Optional[datetime] = None) -> str:
         identity = _advisory_host_identity()
         if identity["host_id"] != host_id:
             raise ValueError("advisory route does not match its controller host")
@@ -2341,7 +2345,7 @@ class AdvisoryDispatch:
         token = _advance_advisory_ownership(self.execution_id, ADVISORY_OWNERSHIP_PENDING, {
             **identity, "state": "starting", "controller_pid": os.getpid(),
             "controller_start_ticks": controller["start_ticks"],
-        })
+        }, execution_deadline_at=deadline_at)
         self.started = True
         return token
 
@@ -2407,16 +2411,31 @@ def _spawn_advisory_backend(argv: list, *, claim=None, **kwargs):
             os.close(writer)
 
 
-def _run_owned_advisory_worker(execution_id: str, starting: str) -> int:
+def _run_owned_advisory_worker(execution_id: Optional[str] = None, starting: Optional[str] = None) -> int:
     """Local worker entry using its standard request and attestation path."""
     from src.estate_worker import main
 
     global _advisory_backend_claim
-    _advisory_backend_claim = (execution_id, starting)
+    if execution_id is not None:
+        _advisory_backend_claim = (execution_id, starting)
     return main([])
 
 
+# Arm the existing transport deadline in the worker before it imports the
+# application. The timer is local to the worker and does not follow a paid
+# provider it forks, whose recorded session is reconciled separately.
+_ADVISORY_WORKER_ENTRY = """
+import signal, sys, time
+signal.signal(signal.SIGALRM, signal.SIG_DFL)
+signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
+signal.setitimer(signal.ITIMER_REAL, max(0.001, float(sys.argv[1]) - time.monotonic()))
+from src.estate_router import _run_owned_advisory_worker
+sys.exit(_run_owned_advisory_worker(*sys.argv[2:]))
+"""
+
+
 def _call_owned_advisory(host_id: str, payload: dict, dispatch: AdvisoryDispatch, *, deadline_s: float) -> dict:
+    from core.database import utcnow_naive
     from src.estate_worker_client import LocalTransport, WorkerTransportError, _host_config, transport_for_host
     from src.estate_worker_client import verify_attestation
     from src.estate_worker_protocol import build_request, validate_response
@@ -2425,26 +2444,30 @@ def _call_owned_advisory(host_id: str, payload: dict, dispatch: AdvisoryDispatch
         raise WorkerTransportError("placement_mismatch", "advisory ownership requires the local Linux lab worker")
     host_config = _host_config(host_id)
     request = build_request("execute", host_id, payload, deadline_s)
+    timeout = deadline_s + _ADVISORY_TRANSPORT_MARGIN_SECONDS
+    deadline = time.monotonic() + timeout
     try:
-        starting = dispatch.start(host_id)
-        argv = [sys.executable, "-m", "src.estate_worker"]
+        starting = dispatch.start(host_id, deadline_at=utcnow_naive() + timedelta(seconds=timeout))
+        argv = [sys.executable, "-c", _ADVISORY_WORKER_ENTRY, str(deadline)]
         local_inference = payload["kind"] == "local-inference"
         if not local_inference:
-            argv = [sys.executable, "-c", "import sys; from src.estate_router import _run_owned_advisory_worker; "
-                    "sys.exit(_run_owned_advisory_worker(*sys.argv[1:]))", dispatch.execution_id, starting]
-        with _spawn_advisory_backend(
+            argv.extend((dispatch.execution_id, starting))
+        proc = _spawn_advisory_backend(
             argv, claim=(dispatch.execution_id, starting) if local_inference else None,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             cwd=str(Path(get_app_root()).resolve()), start_new_session=True,
-        ) as proc:
-            try:
-                stdout, stderr = proc.communicate(json.dumps(request), timeout=deadline_s + 15)
-            except subprocess.TimeoutExpired:
-                # Leave recorded provider cleanup to its owner or restart
-                # reconciliation. The Popen object can safely reap its own child.
-                proc.kill()
-                proc.wait()
-                raise
+        )
+        try:
+            stdout, stderr = proc.communicate(json.dumps(request), timeout=max(0, deadline - time.monotonic()))
+            if proc.returncode == -signal.SIGALRM:
+                raise subprocess.TimeoutExpired(argv, timeout)
+        finally:
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                stream.close()
+            if proc.poll() is None:
+                # The worker can hit its alarm just after communicate expires.
+                # Reap it without extending the caller's deadline or signalling.
+                threading.Thread(target=proc.wait, name="advisory-worker-reap", daemon=True).start()
     except _AdvisoryClaimRefused as exc:
         raise WorkerTransportError("authority_denied", str(exc)) from exc
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:

@@ -813,7 +813,7 @@ def test_read_timeout_is_clamped_before_existing_worker_boundary(monkeypatch):
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux advisory ownership")
 @pytest.mark.parametrize("fault,expected", [
     ("before_record", "interrupted"), ("popen_fails", "interrupted"), ("after_record", "interrupted"),
-    ("unproved_exit", "running"),
+    ("unproved_exit", "running"), ("launch_writes_fail", "interrupted"),
 ])
 def test_advisory_backend_fault_at_activation_boundary(db, frontier, monkeypatch, tmp_path, fault, expected):
     add, _ = frontier
@@ -828,7 +828,7 @@ def test_advisory_backend_fault_at_activation_boundary(db, frontier, monkeypatch
     original_record = estate_router._advance_advisory_ownership
     exited = []
     if fault == "before_record":
-        def kill_before_record(execution_id, expected_ownership, ownership):
+        def kill_before_record(execution_id, expected_ownership, ownership, **fields):
             if ownership["state"] == "recorded":
                 assert not marker.exists()
                 time.sleep(0.3)
@@ -836,12 +836,19 @@ def test_advisory_backend_fault_at_activation_boundary(db, frontier, monkeypatch
                     assert handle.read().split(b"\0")[1:4] == [b"-I", b"-S", b"-c"]
                 os.kill(ownership["pid"], signal.SIGKILL)
                 raise OSError("backend killed before ownership commit")
-            return original_record(execution_id, expected_ownership, ownership)
+            return original_record(execution_id, expected_ownership, ownership, **fields)
 
         monkeypatch.setattr(estate_router, "_advance_advisory_ownership", kill_before_record)
+    elif fault == "launch_writes_fail":
+        def fail_launch_writes(execution_id, expected_ownership, ownership, **fields):
+            if ownership["state"] in {"recorded", "not_launched"}:
+                raise OSError(f"could not persist {ownership['state']}")
+            return original_record(execution_id, expected_ownership, ownership, **fields)
+
+        monkeypatch.setattr(estate_router, "_advance_advisory_ownership", fail_launch_writes)
     elif fault == "unproved_exit":
         monkeypatch.setattr(lane, "ADVISORY_SETTLE_GRACE_SECONDS", 0.0)
-        monkeypatch.setattr(lane, "_advisory_group_empty", lambda ownership: bool(exited))
+        monkeypatch.setattr(lane, "_advisory_session_empty", lambda ownership: bool(exited))
 
     def dispatch(task):
         advisory = task["_advisory_dispatch"]
@@ -853,6 +860,10 @@ def test_advisory_backend_fault_at_activation_boundary(db, frontier, monkeypatch
         claim = (advisory.execution_id, advisory.start(LAB))
         if fault == "before_record":
             with pytest.raises(OSError, match="before ownership commit"):
+                estate_router._spawn_advisory_backend([sys.executable, "-c", provider_code, str(marker)],
+                                                      claim=claim, start_new_session=True)
+        elif fault == "launch_writes_fail":
+            with pytest.raises(OSError, match="could not persist recorded"):
                 estate_router._spawn_advisory_backend([sys.executable, "-c", provider_code, str(marker)],
                                                       claim=claim, start_new_session=True)
         elif fault == "popen_fails":
@@ -892,9 +903,16 @@ def test_advisory_backend_fault_at_activation_boundary(db, frontier, monkeypatch
     assert row.worker_pid == os.getpid()
     not_launched = fault in {"before_record", "popen_fails"}
     ownership = json.loads(row.advisory_ownership_json)
-    assert ownership["state"] == ("not_launched" if not_launched else "recorded")
-    assert ownership.get("released") is (True if fault == "unproved_exit" else None)
-    if not_launched:
+    if fault == "launch_writes_fail":
+        assert ownership["state"] == "launching"
+        # Even if the storage failure clears, the exact late recorded
+        # write cannot reopen the gate on the terminal row.
+        with pytest.raises(RuntimeError, match="execution id already used"):
+            original_record(execution_id, row.advisory_ownership_json, {**ownership, "state": "recorded"})
+    else:
+        assert ownership["state"] == ("not_launched" if not_launched else "recorded")
+        assert ownership.get("released") is (None if not_launched else True)
+    if not_launched or fault == "launch_writes_fail":
         assert not marker.exists()
     with pytest.raises(RuntimeError, match="execution id already used"):
         estate_router.AdvisoryDispatch(execution_id).start(LAB)
@@ -905,6 +923,70 @@ def test_advisory_backend_fault_at_activation_boundary(db, frontier, monkeypatch
         lane.reconcile_stale_estate_executions(db, EstateExecution)
         db.expire_all()
         assert db.get(EstateExecution, execution_id).lifecycle_state == "interrupted"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux advisory ownership")
+def test_exited_advisory_without_terminal_write_settles_after_deadline(db, frontier, monkeypatch):
+    add, _ = frontier
+    add(approval_required=True)
+    monkeypatch.setattr(estate_router, "owns_advisory_on_lab", lambda host: host == LAB)
+    now = utcnow_naive()
+    deadline = now + timedelta(seconds=30)
+
+    def lose_worker_result(task):
+        dispatch = task["_advisory_dispatch"]
+        claim = (dispatch.execution_id, dispatch.start(LAB, deadline_at=deadline))
+        with estate_router._spawn_advisory_backend([sys.executable, "-c", "pass"],
+                                                   claim=claim, start_new_session=True) as proc:
+            assert proc.wait(timeout=5) == 0
+        raise OSError("worker result lost")
+
+    def lose_terminal_write(*args, **kwargs):
+        raise OSError("advisory terminal write unavailable")
+
+    monkeypatch.setattr(estate_router, "run_task", lose_worker_result)
+    monkeypatch.setattr(lane, "settle_advisory_dispatch", lose_terminal_write)
+    run_id = activate(db)
+    before = rt.advance(db, run_id)
+    execution_id = before["checkpoint"]["in_flight_execution_id"]
+    assert before["counters"]["paid_calls"] == 1
+    assert db.get(EstateExecution, execution_id, populate_existing=True).lifecycle_state == "running"
+    monkeypatch.setattr(lane, "_now", lambda: now)
+    assert lane._reconcile_legacy(db, EstateExecution) == 0
+    monkeypatch.setattr(lane, "_now", lambda: deadline)
+    probe_deadline = time.monotonic() + 5
+    while lane._reconcile_legacy(db, EstateExecution) == 0 and time.monotonic() < probe_deadline:
+        time.sleep(0.01)
+    row = db.get(EstateExecution, execution_id, populate_existing=True)
+    assert row.lifecycle_state == "interrupted" and row.result_json is None
+    assert json.loads(row.advisory_ownership_json)["released"] is True
+
+    monkeypatch.setattr(estate_router, "run_task", fail_dispatch)
+    after = rt.advance(db, run_id)
+    cp = after["checkpoint"]
+    assert cp["last_execution_id"] == execution_id and not cp["in_flight_execution_id"]
+    assert not cp.get("usage_accounting_pending")
+    assert after["usage"] == before["usage"]
+
+
+@pytest.mark.parametrize("executor,cleared", [("lazyusage-advisory", True), ("codex-write", False)])
+def test_stale_serial_usage_fence_clears_only_for_interrupted_advisory(db, monkeypatch, executor, cleared):
+    run_id = activate(db)
+    old = EstateExecution(id="lost-result", objective="synthetic", executor=executor, provider="glm",
+                          host_id=LAB, repo_id="odysseus", lifecycle_state="interrupted")
+    db.add(old)
+    run = db.get(LazyUsageRun, run_id)
+    run.state = "paused"
+    rt._charge(run, paid_calls=1, tool_calls=1)
+    rt._save(db, run, phase="idle", pause_reason="operator", usage_accounting_pending=old.id,
+             usage_accounting_reason="worker did not report child paid/tool totals; further dispatch fenced")
+    monkeypatch.setattr(estate_router, "run_task", fail_dispatch)
+
+    after = rt.advance(db, run_id)
+    assert after["state"] == "paused" and after["checkpoint"]["pause_reason"] == "operator"
+    assert after["checkpoint"]["usage_accounting_pending"] == (None if cleared else old.id)
+    assert after["counters"]["paid_calls"] == after["counters"]["tool_calls"] == 1
+    assert (after["checkpoint"]["usage_accounting_reason"] is None) == cleared
 
 
 @pytest.mark.parametrize("ok", [True, False])
