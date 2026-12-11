@@ -97,6 +97,16 @@ notes: "This is the next critical Misumi/Odysseus programme after the active 202
 - Canonical persona/household promotion keeps its existing ratify gates; a GLM-only review is never presented as Sol sign-off.
 **Ordering note:** Pure reconciliation; needs only HEAD readability and one review lane. Must not create overlapping mutations with any active convergence work.
 
+### Bounded ingestion refinement amendment (2026-12-10)
+
+An operator-directed follow-up extends the existing Instagram ingestion directive, not the broader persona programme. Reconcile and consume section 5a of `docs/instagram-saved-primary-ingestion-directive-2026-10-17.md` (visual-first reel enrichment; review PR #394). Treat it as the bounded child packet contemplated in the reconciliation plan, under existing discretionary background ingestion priority, without reopening completed stages or elevating unrelated personal work.
+
+- Reconcile the historical acquisition checkpoint against live state; establish authorized access to visual media separately from metadata export access. Respect account security gates, and do not repeat revoked-session attempts.
+- Run existing estate preflight and lease controls. Qualify adaptive timestamped frames + OCR/ASR against the metadata-only baseline and a temporal-video lane; select the cheapest adequate route using the directive's measured quality, cost and privacy gates. No duplicate scheduler, archive or router.
+- Implement and verify the smallest eligible vertical slice; route only bounded owner-authorized evidence pointers to the existing private domain queues. Keep all personal source material and task-specific preference data outside this public repository.
+- Track the directive's evidence, blocker and next executable packet through the existing ingestion checkpoint/lifecycle. Before declaring completion, demonstrate a real authorized reel, unavailable-media behavior, owner isolation, idempotence, and the actual recurring execution trigger. If access or qualification is blocked, complete independent safe work and record the precise gate; do not call a documentation-only PR deployed.
+
+
 ---
 
 
