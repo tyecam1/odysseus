@@ -259,4 +259,4 @@ Treat a work item as occupying a WIP slot from the **first admitted substantive 
 
 ## Progress check (2026-12-12)
 
-- The liveness card's advisory-ownership fault tests (plan step 4 plus all residuals) are delivered, verified and accepted (#404, #412; deployed deploy/dev-20261212a), so the recorded next step (plan steps 4-5 and the two-slot canary) may proceed. The canary still needs the am start pass-through flags and a second provider pool (the lab Claude lane is auth_failed).
+- The liveness card's advisory-ownership fault tests (plan step 4 plus all residuals) are delivered, verified and accepted (#404, #412; deployed deploy/dev-20261212a), so the advisory-ownership precondition of the recorded next step is met. Plan steps 4-5 are already merged in #407; the canary has its own Opus decision, and still needs the am start pass-through flags and a second provider pool (the lab Claude lane is auth_failed).

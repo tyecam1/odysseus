@@ -99,22 +99,6 @@ review_evidence:
     execution_id: "e4145850-e5a8-43dd-b83d-57daa7c5b608"
     verdict: "APPROVE"
     summary: "Opus decision 2026-12-12 on PR #412: MERGE. PostgreSQL remains explicitly unverified as item (3) allowed. Conditional follow-up: the review-condition-5 cgroup if a descendant leaves the session or the mount/uid model changes."
-acceptance_decision:
-  outcome: "not_yet"
-  execution_id: "fb267795-75d4-4adf-a25a-5581ea06b0e8"
-  commit_sha: "9eb84548de2816541ef45c6c49506cde984fac81"
-  review_ref: "sol-pr404-9eb84548-20261210"
-  judge_ref: "opus-pr404-20261210"
-  next_step: "Plan step 4 residuals, then stop:\n(1) Write a fault test that drives `_call_owned_advisory` past its deadline with a hanging fake worker. The row is released, no numeric-id signal is sent, and the row settles on group exit.\n(2) Codex's MCP server leaves the provider's process group (see the timeout comment in estate_router.py). Show that settlement covers same-session descendants, or add the cgroup that review condition 5 reserves for this.\n(3) Exercise the PostgreSQL migration, or mark it unverified.\n(4) Let `settle_advisory_dispatch` settle a `launching` row whose dispatch started. This is safe: the `recorded` write requires `running` plus the exact `launching` record, and the gate opens only after it, so no backend ran or can run. Add a fault test that fails both the `recorded` and `not_launched` writes, and correct the liveness doc sentence.\n(5) In the `not_launched` branch, persist `succeeded` only when `dispatch.acknowledged`, with a test.\n(6) Add a late-exit test with a positive grace where the group empties on a later probe.\n(7) Settle an advisory that exited without a terminal result (observed live 2026-12-11: execution 933b32b6, a GLM advisory on a large approval-gated card, left run 2ef50d40 fenced with `usage_accounting_pending`, and an interrupted advisory never reports usage): after the deadline, mark the row released with no further charge (the dispatch charge already stands), and clear a stale serial `usage_accounting_pending` so a run is never fenced forever. Add a fault test for the no-result advisory and the fence clearing.\nAppend the results and run the full lab suite."
-  next_step_paths:
-    - "src/lazy_usage_runtime.py"
-    - "src/estate_router.py"
-    - "src/estate_write_lane.py"
-    - "core/database.py"
-    - "tests/test_lazy_usage_runtime.py"
-    - "tests/test_estate_execution_runtime.py"
-    - "tests/test_estate_router.py"
-    - "docs/runtime-work-packages/2026-11-26-liveness-and-admission.md"
 acceptance_evidence:
   - accepted_by: "Opus (claude-opus-5-5), 2026-12-12, under AGENTS.md Decision authority"
     ref: "Plan step 4 and its residuals (items 1-7) are delivered and verified: PR #404 (9eb84548, 11282; fixed head 882e5f9d, 11285) and PR #412 (6e5b46e9, 11318), both deployed. PostgreSQL remains explicitly unverified, as item (3) allowed. Writer model: Codex (GPT-6 family). Conditional follow-up, not a gate: the review-condition-5 cgroup if a descendant ever leaves the session or the procfs mount or uid model changes."
@@ -222,4 +206,6 @@ Fault tests: a long read that keeps producing output completes; a silent hang is
 
 ## Progress check (2026-12-12, after #412)
 
-- All seven residuals delivered, verified and accepted (#412, deployed deploy/dev-20261212a). The spent acceptance_decision is superseded by acceptance_evidence; the card is accepted and moves to done/.
+- All seven residuals delivered, verified and accepted (#412, deployed deploy/dev-20261212a). The spent `acceptance_decision` of 2026-12-10 (the #401/#404 lineage) is removed, superseded by the acceptance_evidence above; the card is accepted and moves to done/.
+- The four Sol P2s on #412 were adjudicated by the Opus decision as optional coverage, not defects; the deadline-release and fence-clear fault tests cover two of them directly (the fence-clear test also preserves an operator pause), and a live fence clear confirms the fix after deploy.
+- Finding X's fence clear: the #412 fault tests pass in the exact-head suites (11282, 11285 at #404; 11318 at #412), and the deployed code settles a no-result advisory and clears the stale serial fence.
