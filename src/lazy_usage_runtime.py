@@ -2507,6 +2507,11 @@ def _release_owned_lease(db, run, context=None):
     return True
 
 
+def _unreported_interrupted_advisory(execution):
+    return (execution is not None and execution.executor == "lazyusage-advisory"
+            and execution.lifecycle_state == "interrupted" and execution.result_json is None)
+
+
 def _observe(db, run, child_id=None):
     run = _load(db, run.id)
     execution_id = child_id or run.checkpoint.get("in_flight_execution_id")
@@ -2551,9 +2556,12 @@ def _observe(db, run, child_id=None):
     # Boundary totals include child attempts/restarts when reported. The
     # original dispatch was charged before admission, even if it crashed.
     started = None
+    unreported_advisory = False
     usage = _reported_usage(result)
     if usage is None:
-        started = db.query(EstateExecution.worktree_resolution).filter_by(id=execution_id).populate_existing().scalar()
+        execution = db.get(EstateExecution, execution_id, populate_existing=True)
+        started = execution.worktree_resolution if execution is not None else None
+        unreported_advisory = not child and _unreported_interrupted_advisory(execution)
         if started == "not_started":
             # The worker proved the writer never ran: nothing beyond the dispatch
             # charge can be owed, so there is no child usage to wait for.
@@ -2563,9 +2571,9 @@ def _observe(db, run, child_id=None):
         _charge(run, paid_calls=max(0, usage["paid_calls"] - 1),
                 tool_calls=max(0, usage["tool_calls"] - 1))
     parked = _quota_debt(run, provider_result, context=cp, execution_id=execution_id)
-    unknown_usage = bool(cp.get("dispatch_provider") and usage is None and not parked)
+    unknown_usage = bool(cp.get("dispatch_provider") and usage is None and not parked and not unreported_advisory)
     if not accounted:
-        if not parked and not (child and started == "not_started"):      # a provider refusal ran nothing: the dispatch is counted, tokens are not assumed
+        if not parked and not unreported_advisory and not (child and started == "not_started"):
             _charge_tokens(run, result, provider_result, context=cp)
         # Persist "accounted" together with the charges: a crash during the long finalize below
         # must not charge this execution a second time on re-entry.
@@ -3054,6 +3062,13 @@ def advance(db, run_id):
     if run.state in TERMINAL:
         db.commit()
         return run_dict(run)
+    if cp.get("usage_accounting_pending"):
+        execution = db.get(EstateExecution, cp["usage_accounting_pending"], populate_existing=True)
+        if _unreported_interrupted_advisory(execution):
+            # The dispatch charge stands. A terminal advisory cannot report
+            # later, so this stale fence has no accounting left to protect.
+            _checkpoint(run, usage_accounting_pending=None, usage_accounting_reason=None)
+            cp = run.checkpoint
     if run.state in {"stop_requested", "stopping"}:
         db.commit()
         return _stop(db, run)

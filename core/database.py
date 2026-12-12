@@ -1029,8 +1029,8 @@ class EstateExecution(TimestampMixin, Base):
     worker_attestation_json = Column(Text, nullable=True)
     advisory_ownership_json = Column(Text, nullable=True)
     last_observed_at        = Column(DateTime, nullable=True)
-    # Set once at creation; the only input to the `lost` bound, so it
-    # survives a control-plane restart.
+    # Set at write admission or at the owned advisory's start. Recovery
+    # reads the durable deadline after a control-plane restart.
     execution_deadline_at   = Column(DateTime, nullable=True)
     # unresolved | not_started | finalized | recovered | legacy_closed
     # (S6.1) -- the only field admission/release/reclaim read to decide

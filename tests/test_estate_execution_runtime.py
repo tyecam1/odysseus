@@ -298,7 +298,7 @@ def test_advisory_recovery_requires_machine_controller_and_group_proof(
     clock = iter((0.0, 2.0)) if scenario == "group_unproved" else iter((0.0, 0.1))
     monkeypatch.setattr(estate_router, "_advisory_host_identity", here)
     monkeypatch.setattr(lane, "_advisory_controller_gone", lambda ownership: scenario != "controller_alive")
-    monkeypatch.setattr(lane, "_advisory_group_empty", group_empty)
+    monkeypatch.setattr(lane, "_advisory_session_empty", group_empty)
     monkeypatch.setattr(lane, "_signal_verified_advisory_group", signal_group)
     monkeypatch.setattr(lane.time, "monotonic", lambda: next(clock))
     monkeypatch.setattr(lane.time, "sleep", lambda seconds: None)
@@ -315,19 +315,31 @@ def test_advisory_recovery_requires_machine_controller_and_group_proof(
     assert bindings == [record] * signal_calls
 
 
-def test_released_advisory_keeps_attested_result_after_late_group_exit(runtime_db, monkeypatch):
+@pytest.mark.parametrize("within_grace", [False, True])
+def test_advisory_keeps_attested_result_after_late_group_exit(runtime_db, monkeypatch, within_grace):
     from src.estate_router import AdvisoryDispatch
 
     identity = {"host_id": "test-lab", "machine_id": "test-machine", "boot_id": "test-boot",
                 "pid_namespace": "test-namespace"}
     record = {**identity, "state": "recorded", "pid": 4200, "pgid": 4200, "start_ticks": 4,
               "proc_inode": 17, "controller_pid": 4100, "controller_start_ticks": 3}
-    exited = []
+    exited, probes = [], []
+
+    def session_empty(ownership):
+        probes.append(ownership)
+        return bool(exited)
+
+    def sleep_until_exit(delay):
+        assert probes == [record]
+        assert delay > 0
+        exited.append(True)
+
     monkeypatch.setattr(estate_router, "_advisory_host_identity", lambda: identity)
-    monkeypatch.setattr(lane, "ADVISORY_SETTLE_GRACE_SECONDS", 0.0)
+    monkeypatch.setattr(lane, "ADVISORY_SETTLE_GRACE_SECONDS", 5.0 if within_grace else 0.0)
     monkeypatch.setattr(lane, "_advisory_controller_gone", lambda ownership: False)
-    monkeypatch.setattr(lane, "_advisory_group_empty", lambda ownership: bool(exited))
+    monkeypatch.setattr(lane, "_advisory_session_empty", session_empty)
     monkeypatch.setattr(lane, "_signal_verified_advisory_group", lambda ownership: False)
+    monkeypatch.setattr(lane.time, "sleep", sleep_until_exit)
     with get_db_session() as db:
         db.add(EstateExecution(id="advisory", objective="synthetic", executor="lazyusage-advisory", provider="codex",
                                host_id="test-lab", repo_id="odysseus", lifecycle_state="running",
@@ -338,6 +350,11 @@ def test_released_advisory_keeps_attested_result_after_late_group_exit(runtime_d
     with get_db_session() as db:
         lane.settle_advisory_dispatch(db, "advisory", dispatch, result_json=attested, succeeded=True)
         row = db.get(EstateExecution, "advisory")
+        if within_grace:
+            assert probes == [record, record]
+            assert row.lifecycle_state == "succeeded" and row.finished_at and row.result_json == attested
+            assert "released" not in json.loads(row.advisory_ownership_json)
+            return
         assert row.lifecycle_state == "running" and row.result_json == attested
         assert json.loads(row.advisory_ownership_json)["released"] is True
     with get_db_session() as db:
@@ -349,6 +366,21 @@ def test_released_advisory_keeps_attested_result_after_late_group_exit(runtime_d
         row = db.get(EstateExecution, "advisory")
         assert row.lifecycle_state == "succeeded" and row.result_json == attested and row.finished_at
         assert row.error is None
+
+
+@pytest.mark.parametrize("acknowledged,expected", [(False, "failed"), (True, "succeeded")])
+def test_not_launched_advisory_requires_acknowledgement_for_success(runtime_db, acknowledged, expected):
+    with get_db_session() as db:
+        db.add(EstateExecution(id="unlaunched", objective="synthetic", executor="lazyusage-advisory",
+                               provider="codex", host_id="test-lab", repo_id="odysseus", lifecycle_state="running",
+                               advisory_ownership_json='{"state":"not_launched"}'))
+    dispatch = estate_router.AdvisoryDispatch("unlaunched")
+    dispatch.started = True
+    dispatch.acknowledged = acknowledged
+    with get_db_session() as db:
+        lane.settle_advisory_dispatch(db, dispatch.execution_id, dispatch, result_json='{"ok":true}', succeeded=True)
+        row = db.get(EstateExecution, dispatch.execution_id)
+        assert row.lifecycle_state == expected and row.finished_at is not None
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="requires a real Linux process group")
