@@ -3,7 +3,7 @@ artifact_type: agent-task
 task_schema: agent-task/v2
 task_id: 2026-11-26-read-only-liveness-and-dispatch-admission
 title: "Read-only liveness timeouts and admission control instead of fixed deadlines and one-at-a-time dispatch"
-status: ready
+status: done
 priority: high
 task_type: design-and-staged-implementation
 created_by: operator-directed-claude-code
@@ -55,6 +55,10 @@ verification_evidence:
     commit_sha: "9eb84548de2816541ef45c6c49506cde984fac81"
     ref: "lab suite at exactly this lab delivery commit (execution fb267795, pushed by the lab as PR #404): 11282 passed, 47 skipped, 5 xfailed, exit 0; after the Opus FIX at 882e5f9d: 11285 passed, exit 0; merged as cd69d44f"
     verified_by: "controller (claude-opus-5-5), 2026-12-10: full pytest suite on the lab in a throwaway worktree at exactly this commit"
+  - result: "pass"
+    commit_sha: "6e5b46e9fd82cff7a47785d3102815535835dbc5"
+    ref: "lab suite at exactly this lab delivery commit (execution e4145850, pushed by the lab as PR #412): 11318 passed, 47 skipped, 5 xfailed, exit 0; merged as 37c84c15 and deployed (deploy/dev-20261212a)"
+    verified_by: "controller (claude-opus-5-5), 2026-12-12: full pytest suite on the lab in a throwaway worktree at exactly this commit"
 review_evidence:
   - verdict: approve
     reviewer_provider: claude-opus-5-5
@@ -83,6 +87,18 @@ review_evidence:
     execution_id: "fb267795-75d4-4adf-a25a-5581ea06b0e8"
     verdict: "NOT_YET"
     summary: "Opus decision 2026-12-10 on PR #404: MERGE after the FIX and a green full suite at 882e5f9d; acceptance NOT YET. The next step is the plan step 4 residuals, then stop."
+  - ref: "sol-pr412-6e5b46e9-20261212"
+    reviewer_provider: "gpt-6.2-sol"
+    commit_sha: "6e5b46e9fd82cff7a47785d3102815535835dbc5"
+    execution_id: "e4145850-e5a8-43dd-b83d-57daa7c5b608"
+    verdict: "CHANGES_REQUIRED"
+    summary: "Sol on PR #412 head 6e5b46e9: 2 P1, 4 P2. Opus adjudication: the procfs P1 is not upheld (session-based scan; hidepid=2 hides only other users; unfiltered single-uid procfs, kernel 6.8.0-149-generic; fail-closed independently); the evidence P1 was resolved by the exact-head green suite."
+  - ref: "opus-pr412-20261212"
+    reviewer_provider: "claude-opus-5-5"
+    commit_sha: "6e5b46e9fd82cff7a47785d3102815535835dbc5"
+    execution_id: "e4145850-e5a8-43dd-b83d-57daa7c5b608"
+    verdict: "APPROVE"
+    summary: "Opus decision 2026-12-12 on PR #412: MERGE. PostgreSQL remains explicitly unverified as item (3) allowed. Conditional follow-up: the review-condition-5 cgroup if a descendant leaves the session or the mount/uid model changes."
 acceptance_decision:
   outcome: "not_yet"
   execution_id: "fb267795-75d4-4adf-a25a-5581ea06b0e8"
@@ -99,6 +115,9 @@ acceptance_decision:
     - "tests/test_estate_execution_runtime.py"
     - "tests/test_estate_router.py"
     - "docs/runtime-work-packages/2026-11-26-liveness-and-admission.md"
+acceptance_evidence:
+  - accepted_by: "Opus (claude-opus-5-5), 2026-12-12, under AGENTS.md Decision authority"
+    ref: "Plan step 4 and its residuals (items 1-7) are delivered and verified: PR #404 (9eb84548, 11282; fixed head 882e5f9d, 11285) and PR #412 (6e5b46e9, 11318), both deployed. PostgreSQL remains explicitly unverified, as item (3) allowed. Writer model: Codex (GPT-6 family). Conditional follow-up, not a gate: the review-condition-5 cgroup if a descendant ever leaves the session or the procfs mount or uid model changes."
 ---
 
 ## Current increment (2026-12-10): explicit advisory ownership with its fault tests (plan step 4)
@@ -200,3 +219,7 @@ Fault tests: a long read that keeps producing output completes; a silent hang is
 ## Progress check (2026-12-10, after #404)
 
 - Plan step 4 (durable advisory ownership with fault tests) merged as #404 (cd69d44f). The `acceptance_decision` above supersedes the #401 decision (spent by execution fb267795) and carries the step 4 residuals.
+
+## Progress check (2026-12-12, after #412)
+
+- All seven residuals delivered, verified and accepted (#412, deployed deploy/dev-20261212a). The spent acceptance_decision is superseded by acceptance_evidence; the card is accepted and moves to done/.
