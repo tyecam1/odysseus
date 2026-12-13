@@ -8,7 +8,7 @@ priority: medium
 task_type: implementation
 created_by: chatgpt
 created_at: 2026-11-19T16:11:00+00:00
-updated_at: 2026-11-19T16:11:00+00:00
+updated_at: 2026-12-13T12:05:00+00:00
 executor: claude_subscription
 execution_mode: staged-loop
 architecture: single-plus-verifier
@@ -69,6 +69,22 @@ notes: "Intake only, subject to shipping-first admission. No Astra invocation is
 ## Objective
 
 Use the current authenticated Astra model (GPT-6.2 Astra at intake) sparingly as a **read-only advisor** for problems where a stronger diagnosis or plan can avoid expensive failed iterations. Apply to Odysseus, Misumi and PhD execution without moving domain authority. Keep ordinary implementation, cheap independent reviews and deterministic acceptance with their existing owners.
+
+## 2026-12-13 operator follow-up: staged Astra deployment planning
+
+Develop the estate deployment programme before implementing individual stages. This card remains the owner of shared Astra advisory/routing qualification; coordinate domain stages through their existing owner queues, without expanding this card's executable write scope or creating a second programme authority. The initial session prompt is preserved in `evals/prompt-exemplars/2026-12-13-astra-staged-estate-deployment.md`.
+
+Candidate stages (reconcile their order and scope against current repository and deployed-worker truth):
+
+| Stage | Planning objective |
+| --- | --- |
+| 1. Odysseus | Verify actual release capabilities, authenticated eligibility, effort/persistent support, costs and opt-in constraints. Plan the smallest qualified integration and comparison with incumbent routes; reconcile existing advisory and parallel-dispatch work. |
+| 2. PhD | Identify high-value scientific convergence and manuscript bottlenecks. Plan bounded tasks against live method contracts, evidence ceilings and human research gates in the private owner repository. |
+| 3. Experimental engineering | Identify measurement integrity, experimental readiness and offline audiovisual annotation candidates. Plan validation against calibrated measurements and existing tests; no physical execution or safety claims without required gates. |
+| 4. Misumi | Plan a comparative audiovisual-ingestion pilot against incumbent methods; separate shared processing from private domain knowledge and observe consent/data boundaries. |
+| 5. Evaluation and rollout | Compare verified delivery, scientific/technical errors, resource use, latency and interventions with incumbent routes. Define promotion, rejection, rollback and stopping criteria; update only the existing authorities. |
+
+For each stage, develop a plan covering live HEAD and source evidence, existing owner task(s), expected deliverable, dependency and permission gates, smallest executable slices, model/effort and delegation choices, baseline/comparator, budget, verification and acceptance evidence, stopping conditions and handoff. Derive actual priorities from live state; the table is a starting hypothesis, not an instruction to execute every stage. Reuse or amend existing owner cards; add a card only for a distinct unmet need. Record private details only in private repositories. Keep planning and execution separate: stage admission follows existing shipping-first, opt-in, leases and independent acceptance rules. No model activation or provider spending is authorised by this planning amendment.
 
 ## First inspect and reconcile
 
