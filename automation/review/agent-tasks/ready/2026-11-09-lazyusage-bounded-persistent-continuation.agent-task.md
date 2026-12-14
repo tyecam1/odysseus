@@ -68,6 +68,27 @@ review_evidence:
   - verdict: "approve"
     reviewer_provider: "claude-opus-5-5"
     ref: "Scoped to the evidence doc: Opus decision 2026-12-07 on PR #362 head 47ab6777 (Codex delivery 21f92aed): INDEPENDENT REVIEW APPROVE_AFTER_FIX; both fixes applied at 3ab339fe; Sol APPROVE. Condition satisfied: fixes 3ab339fe Sol-approved - chain complete under AGENTS.md Decision authority, recorded as approve."
+  - ref: "sol-pr362-21f92aed-20261210"
+    reviewer_provider: "gpt-6.2-sol"
+    commit_sha: "21f92aeda5ddcb415ef9413ac16923938c62e786"
+    execution_id: "28df000f-619b-47c6-873e-d172a3f8f8ff"
+    verdict: "CHANGES_REQUIRED"
+    summary: "Sol on PR #362 head 3ab339fe (tree-identical to this commit via 21f92aed/47ab6777), 2026-12-10: CHANGES_REQUIRED."
+  - ref: "opus-acceptance-20261209-bpc"
+    reviewer_provider: "claude-opus-5-5"
+    commit_sha: "21f92aeda5ddcb415ef9413ac16923938c62e786"
+    execution_id: "28df000f-619b-47c6-873e-d172a3f8f8ff"
+    verdict: "NOT_YET"
+    summary: "Opus acceptance decision of 2026-12-09 on this delivery (the card's Progress check): NOT YET; its smallest next step is recorded verbatim above."
+acceptance_decision:
+  outcome: "not_yet"
+  execution_id: "28df000f-619b-47c6-873e-d172a3f8f8ff"
+  commit_sha: "21f92aeda5ddcb415ef9413ac16923938c62e786"
+  review_ref: "sol-pr362-21f92aed-20261210"
+  judge_ref: "opus-acceptance-20261209-bpc"
+  next_step: "Read-only first: join the lab journal's service starts to the ledger for runs f9653aa8, ea747c19 and b2551245 (whose Codex deliveries merged with cross-family review: f9653aa8 -> #364, ea747c19 -> #366 and #367, b2551245 -> #371; b2551245's separate sweep delivery 6e628b5b closed unmerged). If a merged delivery's activation spans a restart with the same run and execution ids and unchanged dispatch and paid-call counts, record it at result_path with the governance events already in the ledger, and state whether the stored 604,800 s wall-clock cap is authorised or must return to 4 h. Only if no qualifying restart is on record, restart the service once, under control, during the next activation's write; if a restart is recorded but fails those checks, record why and restart once under control. A controlled restart is an operator action, so this dispatch records the evidence and the request; it does not restart the service itself."
+  next_step_paths:
+    - "docs/runtime-work-packages/2026-11-09-lazyusage-lab-persistence-acceptance.md"
 ---
 ## Plan (written 2026-11-26 by the controller; step 0 is to verify it against HEAD)
 **Goal in one line.** Complete the single unproven item — WRITE-lane live acceptance of the already-deployed durable /lazyUsage backend — without rebuilding any delivered runtime.
@@ -140,3 +161,7 @@ This task is shipped only after the real, lab-hosted, client-independent, restar
 - Delivered so far: PR #362 merge ed9ce47cb4d1a8f2f3431596f1f3819e20cc64b2 (head 3ab339fe): 30 Nov live recheck (deployed b87720ae; activation a44c5389 advanced between client requests).
 - Unmet done-when criteria: one real write-lane task delivered end-to-end from a client-disconnected, restart-surviving activation with independent verification recorded; live events for GLM write refusal, stale HEAD or lease collision, and Sol-quota parking.
 - Smallest next step (this is what the card's next dispatch does): read-only first: join the lab journal's service starts to the ledger for runs f9653aa8, ea747c19 and b2551245 (whose Codex deliveries merged with cross-family review: f9653aa8 -> #364, ea747c19 -> #366 and #367, b2551245 -> #371; b2551245's separate sweep delivery 6e628b5b closed unmerged). If a merged delivery's activation spans a restart with the same run and execution ids and unchanged dispatch and paid-call counts, record it at result_path with the governance events already in the ledger, and state whether the stored 604,800 s wall-clock cap is authorised or must return to 4 h. Only if no qualifying restart is on record (one that spans an activation with the same run and execution ids and unchanged dispatch and paid-call counts), restart the service once, under control, during the next activation's write; if a restart is recorded but fails those checks, record why and restart once under control.
+
+## Progress check (2026-12-14)
+
+- The 2026-12-09 Opus acceptance decision NOT YET is recorded as `acceptance_decision` (finding N; legacy binding, finding S: the ledger entry has no delivery sha, so the unique owner_acceptance debt's commit 21f92aed is the bound commit; tree-identical to PR #362 head 47ab6777, which Sol reviewed). The next dispatch implements only the recorded next step, inside `next_step_paths`: the evidence join and its record.
