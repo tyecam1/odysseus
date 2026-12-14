@@ -5,8 +5,8 @@ owner/PR-path items; runs c989e02b, 03609101, 5d540fd6 — Opus verdicts `narrow
 the 2026-11-29 lane repair) plus controller observations across the same runs. Consolidated
 into one decision surface at the owner's discretion; nothing here dispatches work — each item
 becomes a card/policy change only on owner approval via the normal PR path. Seven proposals:
-four advisor-proposed (A, B, F, G) and three controller findings (C, D, E), plus six controller
-findings added on 2026-12-09 (H-M). Items marked
+four advisor-proposed (A, B, F, G) and three controller findings (C, D, E), plus eleven
+controller findings (H added 2026-12-09; I-Q added 2026-12-10; R-T added 2026-12-14). Items marked
 **[advisor, corroborated]** were proposed independently by two different runs.
 
 ## A. Policy: recon-admission pause while approvals are owed **[advisor, corroborated]**
@@ -186,6 +186,8 @@ Effect: full-suite gates stop failing on a test failure that does not reproduce 
 Sketch: retry live-unit tests once, or run them outside the full-suite gate.
 
 ## R. Ops: the advisory deadline is too short for large recon cards **[controller]**
+
+(Same defect as finding H, 2026-12-09, now cleanly isolated.)
 
 With the lint crash fixed (obsidian-PhD #726, 2026-12-14), the J1 Christmas card's
 advisory still failed: `codex exec timed out after 180.0s` while fetching PR after PR
