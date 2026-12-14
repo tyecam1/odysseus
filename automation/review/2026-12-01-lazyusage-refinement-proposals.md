@@ -187,32 +187,43 @@ Sketch: retry live-unit tests once, or run them outside the full-suite gate.
 
 ## R. Ops: the advisory deadline is too short for large recon cards **[controller]**
 
-With the lint crash fixed (#726, 2026-12-14), the J1 Christmas card's advisory still
-failed: `codex exec timed out after 180.0s` while fetching PR after PR through the
-GitHub MCP for its genuinely large reconnaissance. The 180 s advisory deadline predates
-cards of this size. Earlier failures conflated two causes: the crash (finding Y, fixed)
-and this deadline (finding H, now cleanly isolated).
+With the lint crash fixed (obsidian-PhD #726, 2026-12-14), the J1 Christmas card's
+advisory still failed: `codex exec timed out after 180.0s` while fetching PR after PR
+through the GitHub MCP for its genuinely large reconnaissance (run 8a2da04d, execution
+0a0f3cfe, 2026-12-14 19:47 UTC). The same card and the research-logging and
+daily-signoff cards failed with the same deadline on 2026-12-12 (run d8fbc483,
+executions 0aab7d4b/0d7fb23f/0e5323f7), while the lint crash also hid this cause. The
+180 s advisory deadline has not changed since these cards were queued; whether it fits
+reconnaissance cards of this size is the open question.
 Effect: large recon cards stop failing for a phantom reason and stop burning runs.
-Sketch: a per-execution-mode deadline for reconnaissance-class cards (larger than the
-write lane's), or a card-declared advisory budget, through the existing budget machinery.
+Sketch: the advisory timeout constant in the runtime's codex exec call (the deadline
+that produced the 180.0s error) could become per-execution-mode (larger for
+reconnaissance-class cards), or a card-declared advisory budget consumed through the
+existing run budget machinery.
 Observed live: run 8a2da04d, execution 0a0f3cfe, 2026-12-14 19:47 UTC.
 
 ## S. Policy: CI on a different Python than the runtime hides version bugs **[controller]**
 
-`drafting_targets.py` used `PurePosixPath.full_match` (Python 3.13+). CI runs 3.14, so
-the gate stayed green; the lab runs 3.12, where every `agent_task_lint` call raised
-AttributeError - and the lint's own 27-test suite failed 26 of 27 on the lab while CI
-passed. Fixed by vendoring CPython's own translation (PR #726, nine review rounds,
-equivalence fuzzed on both interpreters).
+`Scripts/automation/drafting_targets.py` in obsidian-PhD used `PurePosixPath.full_match`
+(Python 3.13+). On 2026-12-12, on the lab venv (3.12.13), the module's own test suite
+`Scripts.automation.tests.test_agent_task_lint` failed 26 of 27 with exactly this
+AttributeError, and every lazyUsage advisory reaching the lint failed in that day's
+runs (run d8fbc483: three cards, executions 0aab7d4b/0d7fb23f/0e5323f7); the same
+revision's CI `gate` check (ci-gate.yml, Python 3.14) passed, so for that revision CI
+was green while the runtime failed. The call predates this observation; how long the
+gap went undetected is not established. Fixed in obsidian-PhD PR #726 by vendoring
+CPython's own translation (nine review rounds; equivalence fuzzed on both interpreters).
 Effect: green CI stops certifying code for an interpreter it never ran on.
-Sketch: run the repo's own unit tests on the runtime interpreter in the lab gates (the
-odysseus gate already does this for its own repo); when CI's interpreter differs from
-the runtime's, treat CI as necessary but not sufficient. Never hand-roll a stdlib
-translation - vendor the stdlib's own and differential-test it.
+Sketch: the lab gate pattern for a repo (the odysseus `gate_ody.sh` approach: merge the
+PR head onto dev in a throwaway worktree and run the suite with the lab venv) should
+also run the repo's own unit tests on that venv, so an interpreter-specific failure
+shows at the gate; when CI's interpreter differs from the runtime's, treat CI as
+necessary but not sufficient. Never hand-roll a stdlib translation - vendor the
+stdlib's own and differential-test it.
 
 ## T. Hygiene: line endings and parity claims in API-published files **[controller]**
 
-Two review rounds of #726 caught: (1) blobs published through the Git Data API carried
+Two review rounds of obsidian-PhD #726 caught: (1) blobs published through the Git Data API carried
 CRLF despite `.gitattributes` mandating `*.py text eol=lf` - the API stores bytes, so the
 authoring machine's endings leak through; (2) a parity claim stated "identical on every
 supported Python", which is false for Unicode case folding, where each interpreter's
