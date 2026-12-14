@@ -185,6 +185,43 @@ touches it. The cause is not established.
 Effect: full-suite gates stop failing on a test failure that does not reproduce on rerun.
 Sketch: retry live-unit tests once, or run them outside the full-suite gate.
 
+## R. Ops: the advisory deadline is too short for large recon cards **[controller]**
+
+With the lint crash fixed (#726, 2026-12-14), the J1 Christmas card's advisory still
+failed: `codex exec timed out after 180.0s` while fetching PR after PR through the
+GitHub MCP for its genuinely large reconnaissance. The 180 s advisory deadline predates
+cards of this size. Earlier failures conflated two causes: the crash (finding Y, fixed)
+and this deadline (finding H, now cleanly isolated).
+Effect: large recon cards stop failing for a phantom reason and stop burning runs.
+Sketch: a per-execution-mode deadline for reconnaissance-class cards (larger than the
+write lane's), or a card-declared advisory budget, through the existing budget machinery.
+Observed live: run 8a2da04d, execution 0a0f3cfe, 2026-12-14 19:47 UTC.
+
+## S. Policy: CI on a different Python than the runtime hides version bugs **[controller]**
+
+`drafting_targets.py` used `PurePosixPath.full_match` (Python 3.13+). CI runs 3.14, so
+the gate stayed green; the lab runs 3.12, where every `agent_task_lint` call raised
+AttributeError - and the lint's own 27-test suite failed 26 of 27 on the lab while CI
+passed. Fixed by vendoring CPython's own translation (PR #726, nine review rounds,
+equivalence fuzzed on both interpreters).
+Effect: green CI stops certifying code for an interpreter it never ran on.
+Sketch: run the repo's own unit tests on the runtime interpreter in the lab gates (the
+odysseus gate already does this for its own repo); when CI's interpreter differs from
+the runtime's, treat CI as necessary but not sufficient. Never hand-roll a stdlib
+translation - vendor the stdlib's own and differential-test it.
+
+## T. Hygiene: line endings and parity claims in API-published files **[controller]**
+
+Two review rounds of #726 caught: (1) blobs published through the Git Data API carried
+CRLF despite `.gitattributes` mandating `*.py text eol=lf` - the API stores bytes, so the
+authoring machine's endings leak through; (2) a parity claim stated "identical on every
+supported Python", which is false for Unicode case folding, where each interpreter's
+`re.IGNORECASE` follows its own Unicode tables.
+Effect: published files obey the repo's text policy, and claims state their exact scope.
+Sketch: encode explicitly (LF) before creating blobs through the API; scope parity
+claims to what was verified, naming the axes (ASCII paths/globs exact; Unicode folding
+per-interpreter).
+
 ## Context numbers at writing time
 
 Open PRs: odysseus 16, obsidian-PhD 89 (corrected 2026-12-02; an earlier query was capped at 30), misumi 4. Ledger: 11 awaiting_approval,
