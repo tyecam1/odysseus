@@ -240,9 +240,10 @@ per-interpreter).
 On 2026-12-15 the Opus decision step for PR #415 failed with a weekly provider limit
 (HTTP 429, resets 2026-12-20 20:14) after Sol had approved the exact head. The chain has a
 sanctioned substitute for the Sol step while Codex is out (a labelled same-family GLM-5.3
-review) but none for the Opus step, so every Sol-approved head waits days, and the
-controller can only hold or ask. PR #417 reached the same state within hours; both
-observed heads waited, which is the evidence for the stall (two cases, not a general rate).
+review) but none for the Opus step, so a Sol-approved head cannot be decided while the
+limit lasts, and the controller can only hold or ask. PR #417 reached the same state
+within hours of #415; both were parked at the time of writing (two cases, not a rate, and
+how long they wait is not yet known).
 Effect: Sol-approved work does not pile up unrecorded, and an outage is decided once
 instead of per PR.
 Sketch: record "Sol-approved, awaiting Opus" as an explicit parked state with the exact
