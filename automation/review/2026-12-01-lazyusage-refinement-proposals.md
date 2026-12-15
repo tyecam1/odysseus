@@ -5,8 +5,8 @@ owner/PR-path items; runs c989e02b, 03609101, 5d540fd6 — Opus verdicts `narrow
 the 2026-11-29 lane repair) plus controller observations across the same runs. Consolidated
 into one decision surface at the owner's discretion; nothing here dispatches work — each item
 becomes a card/policy change only on owner approval via the normal PR path. Seven proposals:
-four advisor-proposed (A, B, F, G) and three controller findings (C, D, E), plus eleven
-controller findings (H added 2026-12-09; I-Q added 2026-12-10; R-T added 2026-12-14). Items marked
+four advisor-proposed (A, B, F, G) and three controller findings (C, D, E), plus sixteen
+controller findings (H-W), added between 2026-12-09 and 2026-12-15. Items marked
 **[advisor, corroborated]** were proposed independently by two different runs.
 
 ## A. Policy: recon-admission pause while approvals are owed **[advisor, corroborated]**
@@ -234,6 +234,72 @@ Effect: published files obey the repo's text policy, and claims state their exac
 Sketch: encode explicitly (LF) before creating blobs through the API; scope parity
 claims to what was verified, naming the axes (ASCII paths/globs exact; Unicode folding
 per-interpreter).
+
+## U. Policy: confirm which provider failed before parking the decision chain **[controller]**
+
+On 2026-12-15 the Opus decision step for PR #415 failed with HTTP 429 and a weekly limit
+resetting 2026-12-20 20:14, after Sol had approved the exact head; the controller read it as
+an Opus outage and parked #415, then #417. The limit was the GLM pool's, not the Opus
+provider's, and genuine Opus decided both PRs within hours (#417 merged the same day). No
+Opus outage was observed. The gap remains for a real one: the chain has a sanctioned
+substitute for the Sol step (a labelled same-family GLM-5.3 review) but none for the Opus step.
+Effect: a decision step is parked only on evidence that its own provider failed, and a real
+outage is decided once instead of per PR.
+Sketch: Before parking, confirm the error came from the step's own provider (its error
+source and one probe call); then record "Sol-approved, awaiting Opus" as an explicit parked state with the exact
+head and the provider's stated reset time, in the places the workflow already records
+the chain (the PR description's decision-chain section and, for card work, the card's
+Progress check); the owner's stand-in decision, if given, goes in the owner's standing-rules
+record, not in a PR; keep producing Sol-approved work meanwhile;
+and have the owner decide once whether a labelled GLM-5.3 decision may stand in for the
+Opus step during an outage (never inferred by the controller). Re-run the Opus step on
+the original head when the provider returns, and re-verify the head has not moved.
+
+## V. Test hygiene: a gate wrapper must print the pass count, not the last output line **[controller]**
+
+The lab gate wrapper (`gate_ody.sh`, odysseus pattern) prints `tail -1` of pytest and already
+passes `-q`. On 2026-12-15 a full-suite request for PR #417 added a second `-q` (`-x -q`),
+so pytest ran as `-qq`, which prints no final count line; the last line was the warnings
+footer, `tests=[-- Docs: https://docs.pytest.org/...]`, a line with no pass count that does
+not show whether the run completed or passed. (Checked with a trivial warning-emitting
+test: one `-q` ends with the count line, `-qq` ends with the docs URL and no count.) (The suite was
+then rerun and its real summary, `11322 passed`, was read directly.)
+Effect: "full suite green" is recorded only from a finished pytest process's exit status 0
+together with its completed summary line containing a pass count. Pytest omits a `failed`
+count on success, so the check is the exit status plus a pass count, never a pattern that
+also matches a failing summary.
+Sketch: have the wrapper refuse a caller verbosity flag that would silence the summary (a
+second `-q`), capture pytest's exit status (`rc=${PIPESTATUS[0]}`), print `rc`
+and the summary line together, and treat a missing summary or non-zero `rc` as a gate
+failure rather than a pass. When a job is started detached (a shell `&` inside a background
+task), the completion notice belongs to the wrapper, not the job: wait on a file the job
+writes only when it has finished (its `rc` file), not on an output file that can exist
+while pytest is still running.
+
+## W. Ops: a paginated read's per-call timeout bounds the whole inventory **[controller]**
+
+Before PR #419, the lazyUsage periodic sweep never set `last_success_at` while obsidian-PhD
+#607 (1,993 changed files, 20 pages at 100 per page) was open: its card scan ended
+`github_read_unavailable`, leaving the sweep at 25 of 26 PRs (runs 9736d472 and 2ef50d40,
+2026-12-11). The first diagnosis blamed the file count and page size. Measurement showed
+the actual cause: `merge_evaluation_stage._get` runs a paginated read as one
+`gh api --paginate --slurp` subprocess with `timeout=min(8, remaining)`, so the 8 s covers
+all 20 pages together. On the lab on 2026-12-15 the full read took 13.3 s and 16.5 s. A
+read-only experiment through the real `pr_visibility._embedded_cards` for #607 failed
+after exactly 8.0 s with the then-current code and completed in 15.5 s with a 30 s ceiling
+for paginated reads. After #419 was merged and deployed (2026-12-15), the first periodic
+sweep of a fresh run recorded `last_success_at` at 21:49 UTC, and that run's pull-request
+ledger shows obsidian-PhD #607 last seen at 21:48:57 UTC with `card_scan_error: null` and
+its embedded card id recorded, and all 34 open obsidian-PhD PRs in the ledger with a
+recorded card scan and no scan error. This is one run, not a soak.
+Effect: a sweep over a very large PR completes instead of staying incomplete, and a
+timeout is sized from a measured duration rather than from a guess about the cause.
+Sketch: PR #419 gives paginated reads a separate 30 s ceiling (single reads keep 8 s; the
+shared 45 s budget still bounds both). Headroom at GitHub's 3,000-file cap is an
+extrapolation (about 20-25 s), not a measurement. A timeout that wraps a paginated
+subprocess is a per-inventory bound that looks like a per-call bound: size it from the
+operation's measured duration, and record that duration in the observation so an inventory
+that is growing toward its ceiling is visible before it times out.
 
 ## Context numbers at writing time
 
