@@ -1202,8 +1202,22 @@ def _record_advisory_call(decision_id: str, task: dict, result: dict) -> None:
         _attach_call_suffix(db, decision_id, suffix)
 
 
+# Interactive advisories keep the historical 180 s bound. A lazyUsage advisory
+# carries `_activation_deadline` (its activation wall-clock budget), which
+# `_dispatch_read_only` already uses to clamp the call; reconnaissance cards
+# that fetch many pull requests through the GitHub connector (observed
+# 2026-12-12 and 2026-12-14: three cards timed out at 180 s mid-fetch) need
+# longer, so those calls get a larger ceiling that the activation deadline
+# still bounds. 600 s is a first estimate, to be tuned from the next run's
+# evidence.
+ADVISORY_TIMEOUT_SECONDS = 180.0
+ACTIVATION_ADVISORY_TIMEOUT_SECONDS = 600.0
+
+
 def _dispatch_advisory_call(task: dict, route: dict, provider: str = "codex") -> dict:
-    result = _dispatch_read_only(route["route"]["host"], provider, task, timeout=180.0)
+    timeout = (ACTIVATION_ADVISORY_TIMEOUT_SECONDS if task.get("_activation_deadline") is not None
+               else ADVISORY_TIMEOUT_SECONDS)
+    result = _dispatch_read_only(route["route"]["host"], provider, task, timeout=timeout)
     try:
         _record_advisory_call(route["decision_id"], task, result)
     except Exception:
