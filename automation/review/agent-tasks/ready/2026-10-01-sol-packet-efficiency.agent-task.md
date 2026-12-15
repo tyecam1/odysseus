@@ -74,7 +74,7 @@ review_evidence:
     commit_sha: "d98a6d2c5c37c45f006808a49c5085b94901a29f"
     execution_id: "910be686-55d2-4cc3-ae09-450c45453476"
     verdict: "APPROVE"
-    summary: "Sol on PR #371 head c689edfe (tree-identical to this commit), 2026-12-10: APPROVE on the delivered increment; the efficiency gain remains unmeasured."
+    summary: "Sol on PR #371 head c689edfe (tree-identical to this commit), 2026-12-07: APPROVE on the delivered increment; the efficiency gain remains unmeasured."
   - ref: "opus-acceptance-20261209-spe"
     reviewer_provider: "claude-opus-5-5"
     commit_sha: "d98a6d2c5c37c45f006808a49c5085b94901a29f"
