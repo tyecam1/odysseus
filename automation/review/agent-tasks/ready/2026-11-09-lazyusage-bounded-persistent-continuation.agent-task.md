@@ -72,8 +72,8 @@ review_evidence:
     reviewer_provider: "gpt-6.2-sol"
     commit_sha: "21f92aeda5ddcb415ef9413ac16923938c62e786"
     execution_id: "28df000f-619b-47c6-873e-d172a3f8f8ff"
-    verdict: "CHANGES_REQUIRED"
-    summary: "Sol on PR #362: CHANGES_REQUIRED at head 3ab339fe, then APPROVE with one P2 at head 47ab6777 (2026-12-10). This commit 21f92aed is tree-identical to 47ab6777 (both tree 4adc68b7, verified on the lab) but not to 3ab339fe; the reviewable state of the delivery is the reviewed 47ab6777 tree."
+    verdict: "APPROVE"
+    summary: "Sol on PR #362: CHANGES_REQUIRED at head 3ab339fe, then APPROVE with one P2 at head 47ab6777 (2026-12-10). This commit 21f92aed is tree-identical to 47ab6777 (both tree 4adc68b7, verified on the lab), so the APPROVE at 47ab6777 is the verdict on the tree this bound commit carries; 3ab339fe is an earlier, different tree."
   - ref: "opus-acceptance-20261209-bpc"
     reviewer_provider: "claude-opus-5-5"
     commit_sha: "21f92aeda5ddcb415ef9413ac16923938c62e786"
@@ -86,7 +86,7 @@ acceptance_decision:
   commit_sha: "21f92aeda5ddcb415ef9413ac16923938c62e786"
   review_ref: "sol-pr362-21f92aed-20261210"
   judge_ref: "opus-acceptance-20261209-bpc"
-  next_step: "read-only first: join the lab journal's service starts to the ledger for runs f9653aa8, ea747c19 and b2551245 (whose Codex deliveries merged with cross-family review: f9653aa8 -> #364, ea747c19 -> #366 and #367, b2551245 -> #371; b2551245's separate sweep delivery 6e628b5b closed unmerged). If a merged delivery's activation spans a restart with the same run and execution ids and unchanged dispatch and paid-call counts (one that spans an activation with the same run and execution ids and unchanged dispatch and paid-call counts), record it at result_path with the governance events already in the ledger, and state whether the stored 604,800 s wall-clock cap is authorised or must return to 4 h. Only if no qualifying restart is on record, restart the service once, under control, during the next activation's write; if a restart is recorded but fails those checks, record why and restart once under control."
+  next_step: "read-only first: join the lab journal's service starts to the ledger for runs f9653aa8, ea747c19 and b2551245 (whose Codex deliveries merged with cross-family review: f9653aa8 -> #364, ea747c19 -> #366 and #367, b2551245 -> #371; b2551245's separate sweep delivery 6e628b5b closed unmerged). If a merged delivery's activation spans a restart with the same run and execution ids and unchanged dispatch and paid-call counts, record it at result_path with the governance events already in the ledger, and state whether the stored 604,800 s wall-clock cap is authorised or must return to 4 h. Only if no qualifying restart is on record (one that spans an activation with the same run and execution ids and unchanged dispatch and paid-call counts), restart the service once, under control, during the next activation's write; if a restart is recorded but fails those checks, record why and restart once under control."
   next_step_paths:
     - "docs/runtime-work-packages/2026-11-09-lazyusage-lab-persistence-acceptance.md"
 ---
@@ -164,4 +164,4 @@ This task is shipped only after the real, lab-hosted, client-independent, restar
 
 ## Progress check (2026-12-14)
 
-- The 2026-12-09 Opus acceptance decision NOT YET is recorded as `acceptance_decision` (finding N; legacy binding, finding S: the ledger entry has no delivery sha, so the unique owner_acceptance debt's commit 21f92aed is the bound commit; tree-identical to PR #362 head 47ab6777, which Sol reviewed). The next dispatch implements only the recorded next step, inside `next_step_paths`: the evidence join and its record. A controlled service restart is an operator action; this dispatch records the evidence and requests the restart, it does not restart the service itself.
+- The 2026-12-09 Opus acceptance decision NOT YET is recorded as `acceptance_decision` (finding N; legacy binding, finding S: the ledger entry has no delivery sha, so the unique owner_acceptance debt's commit 21f92aed is the bound commit; tree-identical to PR #362 head 47ab6777, which Sol reviewed). The next dispatch implements only the recorded next step, inside `next_step_paths`: the evidence join and its record, and the restart request if the journal shows no qualifying restart. The recorded step's restart instruction is carried out by the operator as a controlled action during the next activation's write; the dispatch itself is read-only plus the record.
