@@ -235,6 +235,34 @@ Sketch: encode explicitly (LF) before creating blobs through the API; scope pari
 claims to what was verified, naming the axes (ASCII paths/globs exact; Unicode folding
 per-interpreter).
 
+## U. Policy: the decision chain stalls while its final step's provider is out **[controller]**
+
+On 2026-12-15 the Opus decision step for PR #415 failed with a weekly provider limit
+(HTTP 429, resets 2026-12-20 20:14) after Sol had approved the exact head. The chain has a
+sanctioned substitute for the Sol step while Codex is out (a labelled same-family GLM-5.3
+review) but none for the Opus step, so every Sol-approved head waits days, and the
+controller can only hold or ask. PR #417 reached the same state within hours.
+Effect: Sol-approved work does not pile up unrecorded, and an outage is decided once
+instead of per PR.
+Sketch: record "Sol-approved, awaiting Opus" as an explicit parked state with the exact
+head and the provider's stated reset time; keep producing Sol-approved work meanwhile;
+and have the owner decide once whether a labelled GLM-5.3 decision may stand in for the
+Opus step during an outage (never inferred by the controller). Re-run the Opus step on
+the original head when the provider returns, and re-verify the head has not moved.
+
+## V. Test hygiene: a gate wrapper must print the pass count, not the last output line **[controller]**
+
+The lab gate wrapper (`gate_ody.sh`, odysseus pattern) prints `tail -1` of pytest. With
+`-q` and a warnings footer, the last line is the pytest docs URL, so a full-suite run
+printed a "green"-looking line with no count (observed 2026-12-15 on PR #417: output
+`tests=[-- Docs: https://docs.pytest.org/...]`). A pass claim needs the count line.
+Effect: "full suite green" is only recorded from output that contains `N passed` and
+`0 failed`.
+Sketch: have the wrapper grep the summary line (`[0-9]+ (passed|failed)`) and print it;
+treat no summary line as a failure of the gate itself, not a pass. The same run
+detached through a shell `&` inside a background task reports completion of the wrapper
+rather than the job; wait on the output file instead.
+
 ## Context numbers at writing time
 
 Open PRs: odysseus 16, obsidian-PhD 89 (corrected 2026-12-02; an earlier query was capped at 30), misumi 4. Ledger: 11 awaiting_approval,
