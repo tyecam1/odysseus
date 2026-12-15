@@ -49,4 +49,24 @@ def test_activation_deadline_still_clamps_the_larger_ceiling(monkeypatch):
         "lab", "codex", {"objective": "reconnoitre", "_activation_deadline": deadline},
         timeout=estate_router.ACTIVATION_ADVISORY_TIMEOUT_SECONDS)
 
-    assert payloads[0]["timeout_s"] <= 40.0
+    assert 35.0 <= payloads[0]["timeout_s"] <= 40.0
+
+
+def test_larger_ceiling_reaches_the_worker_payload(monkeypatch):
+    payloads = []
+
+    def call_worker(host_id, verb, payload, *, deadline_s):
+        payloads.append((payload, deadline_s))
+        return {"result": {"ok": True, "executed": True}, "attestation": {"host_id": host_id}}
+
+    monkeypatch.setattr(estate_worker_client, "call_worker", call_worker)
+    monkeypatch.setattr(estate_router, "_load_yaml", lambda name: {"hosts": []})
+    deadline = (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat()
+
+    estate_router._dispatch_read_only(
+        "lab", "codex", {"objective": "reconnoitre", "_activation_deadline": deadline},
+        timeout=estate_router.ACTIVATION_ADVISORY_TIMEOUT_SECONDS)
+
+    payload, deadline_s = payloads[0]
+    assert payload["timeout_s"] == 600.0
+    assert deadline_s == 615.0

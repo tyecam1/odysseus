@@ -1208,7 +1208,8 @@ def _record_advisory_call(decision_id: str, task: dict, result: dict) -> None:
 # that fetch many pull requests through the GitHub connector (observed
 # 2026-12-12 and 2026-12-14: three cards timed out at 180 s mid-fetch) need
 # longer, so those calls get a larger ceiling that the activation deadline
-# still bounds.
+# still bounds. 600 s is a first estimate, to be tuned from the next run's
+# evidence.
 ADVISORY_TIMEOUT_SECONDS = 180.0
 ACTIVATION_ADVISORY_TIMEOUT_SECONDS = 600.0
 
