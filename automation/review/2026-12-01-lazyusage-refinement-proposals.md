@@ -235,18 +235,18 @@ Sketch: encode explicitly (LF) before creating blobs through the API; scope pari
 claims to what was verified, naming the axes (ASCII paths/globs exact; Unicode folding
 per-interpreter).
 
-## U. Policy: the decision chain stalls while its final step's provider is out **[controller]**
+## U. Policy: confirm which provider failed before parking the decision chain **[controller]**
 
-On 2026-12-15 the Opus decision step for PR #415 failed with a weekly provider limit
-(HTTP 429, resets 2026-12-20 20:14) after Sol had approved the exact head. The chain has a
-sanctioned substitute for the Sol step while Codex is out (a labelled same-family GLM-5.3
-review) but none for the Opus step, so a Sol-approved head cannot be decided while the
-limit lasts, and the controller can only hold or ask. PR #417 reached the same state
-within hours of #415; both were parked at the time of writing (two cases, not a rate, and
-how long they wait is not yet known).
-Effect: Sol-approved work does not pile up unrecorded, and an outage is decided once
-instead of per PR.
-Sketch: record "Sol-approved, awaiting Opus" as an explicit parked state with the exact
+On 2026-12-15 the Opus decision step for PR #415 failed with HTTP 429 and a weekly limit
+resetting 2026-12-20 20:14, after Sol had approved the exact head; the controller read it as
+an Opus outage and parked #415, then #417. The limit was the GLM pool's, not the Opus
+provider's, and genuine Opus decided both PRs within hours (#417 merged the same day). No
+Opus outage was observed. The gap remains for a real one: the chain has a sanctioned
+substitute for the Sol step (a labelled same-family GLM-5.3 review) but none for the Opus step.
+Effect: a decision step is parked only on evidence that its own provider failed, and a real
+outage is decided once instead of per PR.
+Sketch: Before parking, confirm the error came from the step's own provider (its error
+source and one probe call); then record "Sol-approved, awaiting Opus" as an explicit parked state with the exact
 head and the provider's stated reset time, in the places the workflow already records
 the chain (the PR description's decision-chain section and, for card work, the card's
 Progress check); the owner's stand-in decision, if given, goes in the owner's standing-rules
@@ -257,16 +257,19 @@ the original head when the provider returns, and re-verify the head has not move
 
 ## V. Test hygiene: a gate wrapper must print the pass count, not the last output line **[controller]**
 
-The lab gate wrapper (`gate_ody.sh`, odysseus pattern) prints `tail -1` of pytest. With
-`-q` and a warnings footer, the last line is the pytest docs URL: on 2026-12-15, a
-full-suite request for PR #417 printed `tests=[-- Docs: https://docs.pytest.org/...]`, a line
-with no pass count that does not show whether the run completed or passed. (The suite was
+The lab gate wrapper (`gate_ody.sh`, odysseus pattern) prints `tail -1` of pytest and already
+passes `-q`. On 2026-12-15 a full-suite request for PR #417 added a second `-q` (`-x -q`),
+so pytest ran as `-qq`, which prints no final count line; the last line was the warnings
+footer, `tests=[-- Docs: https://docs.pytest.org/...]`, a line with no pass count that does
+not show whether the run completed or passed. (Checked with a trivial warning-emitting
+test: one `-q` ends with the count line, `-qq` ends with the docs URL and no count.) (The suite was
 then rerun and its real summary, `11322 passed`, was read directly.)
 Effect: "full suite green" is recorded only from a finished pytest process's exit status 0
 together with its completed summary line containing a pass count. Pytest omits a `failed`
 count on success, so the check is the exit status plus a pass count, never a pattern that
 also matches a failing summary.
-Sketch: have the wrapper capture pytest's exit status (`rc=${PIPESTATUS[0]}`), print `rc`
+Sketch: have the wrapper refuse a caller verbosity flag that would silence the summary (a
+second `-q`), capture pytest's exit status (`rc=${PIPESTATUS[0]}`), print `rc`
 and the summary line together, and treat a missing summary or non-zero `rc` as a gate
 failure rather than a pass. When a job is started detached (a shell `&` inside a background
 task), the completion notice belongs to the wrapper, not the job: wait on a file the job
