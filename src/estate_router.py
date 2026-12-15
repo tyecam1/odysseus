@@ -191,16 +191,33 @@ def _glm_contextual_429(stderr: str) -> bool:
 
 _GLM_ACCOUNT_LIMIT = re.compile(
     r"\[1310\]\[[^\]]*?limit exhausted[^\]]*?reset at (\d{4}-\d{2}-\d{2} \d{1,2}:\d{2}(?::\d{2})?)\]", re.I)
+# The provider stamps its own messages in UTC+8: the request id in the same message embeds the server clock
+# (verified 2026-12-15 against two captures, both exactly eight hours ahead of UTC).
+_GLM_SERVER_ZONE = timezone(timedelta(hours=8))
 
 
-def _glm_account_limit_reset(text) -> Optional[str]:
-    """The reset stamp of z.ai's account-level (weekly or monthly) limit, else None.
+def _glm_account_limit_reset(text, now: Optional[datetime] = None) -> Optional[str]:
+    """When z.ai's account-level (weekly or monthly) limit resets, as a host wall-clock stamp, else None.
 
     Only a real API rejection reaches this (the caller requires `is_error` with HTTP status 429), and only the
-    provider's own error code and wording count: any other 429 text keeps the short rate-limit retry. The stamp
-    feeds the same "try again at" parser as Codex's usage limit, which caps the wait at seven days."""
+    provider's own error code and wording count: any other 429 text keeps the short rate-limit retry. The stamp is
+    read in the provider's zone, rounded up to the next whole minute (the shared parser drops seconds, and a probe
+    a few seconds early would meet the same message and re-park for a day), and ignored unless it is in the
+    future. The result feeds the same "try again at" parser as Codex's usage limit, which caps the wait at seven
+    days."""
     match = _GLM_ACCOUNT_LIMIT.search(text[:1000]) if isinstance(text, str) else None
-    return match[1] if match else None
+    if not match:
+        return None
+    try:
+        reset = datetime.strptime(match[1], "%Y-%m-%d %H:%M:%S" if match[1].count(":") == 2 else "%Y-%m-%d %H:%M")
+    except ValueError:
+        return None
+    reset = reset.replace(tzinfo=_GLM_SERVER_ZONE).astimezone(timezone.utc)
+    if reset.second or reset.microsecond:
+        reset = reset.replace(second=0, microsecond=0) + timedelta(minutes=1)
+    if reset <= (now or datetime.now(timezone.utc)).astimezone(timezone.utc):
+        return None
+    return reset.astimezone().strftime("%Y-%m-%d %H:%M")
 
 
 def provider_allows_dispatch(provider: str, *, now: Optional[datetime] = None,
@@ -1788,13 +1805,15 @@ def execute_glm(objective: str, *, timeout: float = 180.0, cwd: Optional[str] = 
             code = ("rate_limited" if type(status) is int and status == 429 else
                     "auth_failed" if type(status) is int and status in {401, 403} else "nonzero_exit")
             error = "GLM launcher returned an error result" if proc.returncode == 0 else f"GLM launcher exited {proc.returncode}"
-            reset = _glm_account_limit_reset(response.get("result")) if status == 429 else None
+            reset = _glm_account_limit_reset(response.get("result")) if type(status) is int and status == 429 else None
             if reset:
                 # An account-level limit states its own reset (live 2026-12-15: weekly limit, reset five days out);
                 # a 15-minute rate-limit retry would re-probe a dead pool, and each probe waited out the CLI's
-                # retries (about 180 s) and was charged as a paid call.
+                # retries (about 180 s) and counted against the lazyUsage paid-call budget.
                 code, error = "quota_exhausted", f"GLM account limit exhausted; try again at {reset}"
-            outcome.update(ok=False, state="failed", error_code=code)
+            # The recorded provider health is classified from `outcome`, not from the returned dict, so the
+            # stated reset has to be in it or the classifier would fall back to the 15-minute retry.
+            outcome.update(ok=False, state="failed", error_code=code, **({"error": error} if reset else {}))
             return {**common, "ok": False, "error_code": code, "error": error}
         if not isinstance(response.get("result"), str) or not response["result"].strip():
             outcome.update(ok=False, state="failed", error_code="bad_output")
