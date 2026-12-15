@@ -285,8 +285,10 @@ all 20 pages together. On the lab on 2026-12-15 the full read took 13.3 s and 16
 read-only experiment through the real `pr_visibility._embedded_cards` for #607 failed
 after exactly 8.0 s with the then-current code and completed in 15.5 s with a 30 s ceiling
 for paginated reads. After #419 was merged and deployed (2026-12-15), the first periodic
-sweep of a fresh run recorded `last_success_at` at 21:49 UTC: the #607 card scan now
-completes inside its budget. This is one run, not a soak.
+sweep of a fresh run recorded `last_success_at` at 21:49 UTC, and that run's pull-request
+ledger shows obsidian-PhD #607 last seen at 21:48:57 UTC with `card_scan_error: null` and
+its embedded card id recorded, and all 34 open obsidian-PhD PRs in the ledger with a
+recorded card scan and no scan error. This is one run, not a soak.
 Effect: a sweep over a very large PR completes instead of staying incomplete, and a
 timeout is sized from a measured duration rather than from a guess about the cause.
 Sketch: PR #419 gives paginated reads a separate 30 s ceiling (single reads keep 8 s; the
