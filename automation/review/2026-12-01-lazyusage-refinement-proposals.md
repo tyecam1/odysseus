@@ -6,7 +6,7 @@ the 2026-11-29 lane repair) plus controller observations across the same runs. C
 into one decision surface at the owner's discretion; nothing here dispatches work — each item
 becomes a card/policy change only on owner approval via the normal PR path. Seven proposals:
 four advisor-proposed (A, B, F, G) and three controller findings (C, D, E), plus fifteen
-controller findings (H-M added 2026-12-09; N-V added since, R-T on 2026-12-14 and U-V on 2026-12-15). Items marked
+controller findings (H-V), added between 2026-12-09 and 2026-12-15. Items marked
 **[advisor, corroborated]** were proposed independently by two different runs.
 
 ## A. Policy: recon-admission pause while approvals are owed **[advisor, corroborated]**
@@ -241,11 +241,15 @@ On 2026-12-15 the Opus decision step for PR #415 failed with a weekly provider l
 (HTTP 429, resets 2026-12-20 20:14) after Sol had approved the exact head. The chain has a
 sanctioned substitute for the Sol step while Codex is out (a labelled same-family GLM-5.3
 review) but none for the Opus step, so every Sol-approved head waits days, and the
-controller can only hold or ask. PR #417 reached the same state within hours.
+controller can only hold or ask. PR #417 reached the same state within hours; both
+observed heads waited, which is the evidence for the stall (two cases, not a general rate).
 Effect: Sol-approved work does not pile up unrecorded, and an outage is decided once
 instead of per PR.
 Sketch: record "Sol-approved, awaiting Opus" as an explicit parked state with the exact
-head and the provider's stated reset time; keep producing Sol-approved work meanwhile;
+head and the provider's stated reset time, in the places the workflow already records
+the chain (the PR description's decision-chain section and, for card work, the card's
+Progress check); the owner's stand-in decision, if given, goes in the owner's standing-rules
+record, not in a PR; keep producing Sol-approved work meanwhile;
 and have the owner decide once whether a labelled GLM-5.3 decision may stand in for the
 Opus step during an outage (never inferred by the controller). Re-run the Opus step on
 the original head when the provider returns, and re-verify the head has not moved.
@@ -253,15 +257,20 @@ the original head when the provider returns, and re-verify the head has not move
 ## V. Test hygiene: a gate wrapper must print the pass count, not the last output line **[controller]**
 
 The lab gate wrapper (`gate_ody.sh`, odysseus pattern) prints `tail -1` of pytest. With
-`-q` and a warnings footer, the last line is the pytest docs URL, so a full-suite run
-printed a "green"-looking line with no count (observed 2026-12-15 on PR #417: output
-`tests=[-- Docs: https://docs.pytest.org/...]`). A pass claim needs the count line.
-Effect: "full suite green" is only recorded from output that contains `N passed` and
-`0 failed`.
-Sketch: have the wrapper grep the summary line (`[0-9]+ (passed|failed)`) and print it;
-treat no summary line as a failure of the gate itself, not a pass. The same run
-detached through a shell `&` inside a background task reports completion of the wrapper
-rather than the job; wait on the output file instead.
+`-q` and a warnings footer, the last line is the pytest docs URL: on 2026-12-15, a
+full-suite request for PR #417 printed `tests=[-- Docs: https://docs.pytest.org/...]`, a line
+with no pass count that does not show whether the run completed or passed. (The suite was
+then rerun and its real summary, `11322 passed`, was read directly.)
+Effect: "full suite green" is recorded only from a finished pytest process's exit status 0
+together with its completed summary line containing a pass count. Pytest omits a `failed`
+count on success, so the check is the exit status plus a pass count, never a pattern that
+also matches a failing summary.
+Sketch: have the wrapper capture pytest's exit status (`rc=${PIPESTATUS[0]}`), print `rc`
+and the summary line together, and treat a missing summary or non-zero `rc` as a gate
+failure rather than a pass. When a job is started detached (a shell `&` inside a background
+task), the completion notice belongs to the wrapper, not the job: wait on a file the job
+writes only when it has finished (its `rc` file), not on an output file that can exist
+while pytest is still running.
 
 ## Context numbers at writing time
 
