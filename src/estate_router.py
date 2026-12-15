@@ -189,6 +189,20 @@ def _glm_contextual_429(stderr: str) -> bool:
                for line in stderr.splitlines())
 
 
+_GLM_ACCOUNT_LIMIT = re.compile(
+    r"\[1310\]\[[^\]]*?limit exhausted[^\]]*?reset at (\d{4}-\d{2}-\d{2} \d{1,2}:\d{2}(?::\d{2})?)\]", re.I)
+
+
+def _glm_account_limit_reset(text) -> Optional[str]:
+    """The reset stamp of z.ai's account-level (weekly or monthly) limit, else None.
+
+    Only a real API rejection reaches this (the caller requires `is_error` with HTTP status 429), and only the
+    provider's own error code and wording count: any other 429 text keeps the short rate-limit retry. The stamp
+    feeds the same "try again at" parser as Codex's usage limit, which caps the wait at seven days."""
+    match = _GLM_ACCOUNT_LIMIT.search(text[:1000]) if isinstance(text, str) else None
+    return match[1] if match else None
+
+
 def provider_allows_dispatch(provider: str, *, now: Optional[datetime] = None,
                              launch_timeout: Optional[float] = None) -> dict:
     """Read health; launch admission atomically reserves one provider attempt."""
@@ -1773,8 +1787,14 @@ def execute_glm(objective: str, *, timeout: float = 180.0, cwd: Optional[str] = 
             status = response.get("api_error_status")
             code = ("rate_limited" if type(status) is int and status == 429 else
                     "auth_failed" if type(status) is int and status in {401, 403} else "nonzero_exit")
-            outcome.update(ok=False, state="failed", error_code=code)
             error = "GLM launcher returned an error result" if proc.returncode == 0 else f"GLM launcher exited {proc.returncode}"
+            reset = _glm_account_limit_reset(response.get("result")) if status == 429 else None
+            if reset:
+                # An account-level limit states its own reset (live 2026-12-15: weekly limit, reset five days out);
+                # a 15-minute rate-limit retry would re-probe a dead pool, and each probe waited out the CLI's
+                # retries (about 180 s) and was charged as a paid call.
+                code, error = "quota_exhausted", f"GLM account limit exhausted; try again at {reset}"
+            outcome.update(ok=False, state="failed", error_code=code)
             return {**common, "ok": False, "error_code": code, "error": error}
         if not isinstance(response.get("result"), str) or not response["result"].strip():
             outcome.update(ok=False, state="failed", error_code="bad_output")
