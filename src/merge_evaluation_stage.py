@@ -17,6 +17,12 @@ from scripts.card_hygiene_sweep import _pr as parse_pr_url
 from src import merge_evaluator as evaluator
 
 READ_BUDGET_SECONDS = 45
+READ_TIMEOUT_SECONDS = 8
+# A paginated read is ONE `gh api --paginate` subprocess for all its pages, so this
+# per-call ceiling covers a whole inventory, not a page. Measured on the lab
+# (2026-12-15): obsidian-PhD #607's 1,993 files (20 pages) take 13-17 s, and GitHub
+# caps /files at 3,000 files (30 pages). READ_BUDGET_SECONDS still bounds every read.
+PAGED_READ_TIMEOUT_SECONDS = 30
 HISTORY_LIMIT = 10
 
 
@@ -25,7 +31,7 @@ class ObservationError(Exception):
 
 
 def _get(path, deadline, *, pages=False):
-    remaining = min(8, deadline - monotonic())
+    remaining = min(PAGED_READ_TIMEOUT_SECONDS if pages else READ_TIMEOUT_SECONDS, deadline - monotonic())
     if remaining <= 0:
         raise ObservationError("github_read_budget_exhausted")
     command = ["gh", "api", "--hostname", "github.com", "--method", "GET"]
