@@ -5,8 +5,8 @@ owner/PR-path items; runs c989e02b, 03609101, 5d540fd6 — Opus verdicts `narrow
 the 2026-11-29 lane repair) plus controller observations across the same runs. Consolidated
 into one decision surface at the owner's discretion; nothing here dispatches work — each item
 becomes a card/policy change only on owner approval via the normal PR path. Seven proposals:
-four advisor-proposed (A, B, F, G) and three controller findings (C, D, E), plus sixteen
-controller findings (H-W), added between 2026-12-09 and 2026-12-15. Items marked
+four advisor-proposed (A, B, F, G) and three controller findings (C, D, E), plus eighteen
+controller findings (H-Y), added between 2026-12-09 and 2026-12-15. Items marked
 **[advisor, corroborated]** were proposed independently by two different runs.
 
 ## A. Policy: recon-admission pause while approvals are owed **[advisor, corroborated]**
@@ -300,6 +300,47 @@ extrapolation (about 20-25 s), not a measurement. A timeout that wraps a paginat
 subprocess is a per-inventory bound that looks like a per-call bound: size it from the
 operation's measured duration, and record that duration in the observation so an inventory
 that is growing toward its ceiling is visible before it times out.
+
+## X. Ops: a provider's account-level limit is classified as a 15-minute rate limit **[controller]**
+
+On 2026-12-15 the GLM weekly limit was exhausted (reset 2026-12-20 20:14). Run 628db4c7
+made three failed GLM launches against it, each charged as a paid call; the last, on a
+reconnaissance card, took 179 s. The failing execution's recorded provider health was
+`rate_limited`, "provider rate limited", with a retry 15 minutes after the outcome. Captured
+from the launcher in the mode the lab uses (`--output-format json`) while exhausted:
+`is_error: true`, `api_error_status: 429`, `duration_ms: 182043` (the CLI retried the 429
+for about three minutes) and a result of `API Error: Request rejected (429) ... [1310][Weekly/
+Monthly Limit Exhausted. Your limit will reset at 2026-12-20 20:14:26]`. The launcher path
+maps any 429 to `rate_limited` from the API status alone, and the provider-outcome
+classifier gives `rate_limited` a 15-minute retry; the stated-reset parser sits only in the
+usage-limit branch and reads "try again at", which is Codex's wording.
+Effect: an exhausted pool is not re-probed every 15 minutes, and each failed probe stops
+costing a paid call and up to a launch timeout.
+Sketch: PR #420 treats a 429 carrying the provider's own `[1310]` limit-exhausted message as
+`quota_exhausted` with its stated reset, through the existing quota branch and its seven-day
+cap; every other 429 keeps its short retry. Assumption stated, not verified: the stamp is in
+GMT and the lab host clock is UTC. The check is the first launch after the stated reset.
+
+## Y. Policy: check evidence statements against primary files before review, not after **[controller]**
+
+Three errors on 2026-12-15 each survived review rounds because the review packet carried
+the same wrong statement: (1) a card recorded Sol's verdicts on one PR the wrong way round
+and with the wrong date (CHANGES_REQUIRED and APPROVE swapped between two heads; 10 December
+for a 7 December review). It passed four Sol rounds; Opus found it by reading the verdict
+files and commit times, and correcting the date then left four derived reference ids still
+carrying the old date, which cost two more Sol rounds. (2) Finding U recorded a misread
+provider error as an Opus outage; Sol approved it with the provider and the parked status
+marked unchecked, and Opus caught it from primary records. (3) Finding V gave a cause for a
+missing pass count that nobody had reproduced; it was wrong, and a three-line test showed
+the real one.
+Effect: errors are caught by a cheap deterministic check instead of by repeated review
+rounds, so review budget goes to real defects. On the same day the Codex five-hour window
+ran out while those rounds were running (reset 2026-12-16 03:21).
+Sketch: at packet-build time, verify each "verdict V at commit C on date D" statement against
+the named verdict file (first line and file date) and the commit's own time; when a fact is
+corrected, search the whole diff for every derived form of it (dates inside ids, summaries,
+descriptions) before the next round; and record a cause only when it has been reproduced,
+otherwise label it a hypothesis.
 
 ## Context numbers at writing time
 
