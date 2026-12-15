@@ -69,6 +69,28 @@ review_evidence:
   - verdict: "approve"
     reviewer_provider: "claude-opus-5-5"
     ref: "Opus decision 2026-12-07 on PR #371 head c689edfe (Codex delivery d98a6d2c, tree-identical): INDEPENDENT REVIEW APPROVE; Sol APPROVE (P3 non-blocking)."
+  - ref: "sol-pr371-d98a6d2c-20261207"
+    reviewer_provider: "gpt-6.2-sol"
+    commit_sha: "d98a6d2c5c37c45f006808a49c5085b94901a29f"
+    execution_id: "910be686-55d2-4cc3-ae09-450c45453476"
+    verdict: "APPROVE"
+    summary: "Sol on PR #371 head c689edfe (tree-identical to this commit), 2026-12-07: APPROVE on the delivered increment; the efficiency gain remains unmeasured."
+  - ref: "opus-acceptance-20261209-spe"
+    reviewer_provider: "claude-opus-5-5"
+    commit_sha: "d98a6d2c5c37c45f006808a49c5085b94901a29f"
+    execution_id: "910be686-55d2-4cc3-ae09-450c45453476"
+    verdict: "NOT_YET"
+    summary: "Opus acceptance decision of 2026-12-09 on this delivery (the card's Progress check): NOT YET; its smallest next step is recorded verbatim above."
+acceptance_decision:
+  outcome: "not_yet"
+  execution_id: "910be686-55d2-4cc3-ae09-450c45453476"
+  commit_sha: "d98a6d2c5c37c45f006808a49c5085b94901a29f"
+  review_ref: "sol-pr371-d98a6d2c-20261207"
+  judge_ref: "opus-acceptance-20261209-spe"
+  next_step: "the chain (not the owner) ratifies the replay protocol; build the labelled set from tagged Sol calls since 2026-12-02 that carry subject and head and have an Opus ruling per finding; replay fragmented against packetised at three packet sizes within the existing approval; report calls and tokens per accepted decision and P1 agreement with the Opus labels. Harvest integration follows only after a pass."
+  next_step_paths:
+    - "automation/review/models/2026-10-01-sol-packet-efficiency.md"
+    - "automation/review/models/2026-10-01-sol-packet-efficiency-replay.md"
 ---
 
 ## Plan (drafted 2026-11-26 by GLM-5.3, same-family GLM and not a verdict; step 0 is to verify it against HEAD)
@@ -431,3 +453,7 @@ Do not optimise for the largest possible packet.
 - Delivered so far: PR #371 merge f7c4d56c18e4e9132a80187764224551645ade0c: packet group records carry item_count and estimated net reuse (with #214 and #220: vocabulary, admission, vetoes, reasons).
 - Unmet done-when criteria: batching measurably increases accepted decisions per invocation or token without quality regression: no paired replay, no accepted-decision denominator, no stress operating region; the baseline is partial (one subject/head join).
 - Smallest next step (this is what the card's next dispatch does): the chain (not the owner) ratifies the replay protocol; build the labelled set from tagged Sol calls since 2026-12-02 that carry subject and head and have an Opus ruling per finding; replay fragmented against packetised at three packet sizes within the existing approval; report calls and tokens per accepted decision and P1 agreement with the Opus labels. Harvest integration follows only after a pass.
+
+## Progress check (2026-12-14)
+
+- The 2026-12-09 Opus acceptance decision NOT YET is recorded as `acceptance_decision` (finding N; legacy binding, finding S: the bound commit is the unique owner_acceptance debt's commit d98a6d2c, tree-identical to PR #371 head c689edfe, which Sol approved). The next dispatch implements only the recorded next step, inside `next_step_paths`: the labelled replay and its record.
