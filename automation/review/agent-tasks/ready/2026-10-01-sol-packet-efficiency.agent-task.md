@@ -69,7 +69,7 @@ review_evidence:
   - verdict: "approve"
     reviewer_provider: "claude-opus-5-5"
     ref: "Opus decision 2026-12-07 on PR #371 head c689edfe (Codex delivery d98a6d2c, tree-identical): INDEPENDENT REVIEW APPROVE; Sol APPROVE (P3 non-blocking)."
-  - ref: "sol-pr371-d98a6d2c-20261210"
+  - ref: "sol-pr371-d98a6d2c-20261207"
     reviewer_provider: "gpt-6.2-sol"
     commit_sha: "d98a6d2c5c37c45f006808a49c5085b94901a29f"
     execution_id: "910be686-55d2-4cc3-ae09-450c45453476"
@@ -85,7 +85,7 @@ acceptance_decision:
   outcome: "not_yet"
   execution_id: "910be686-55d2-4cc3-ae09-450c45453476"
   commit_sha: "d98a6d2c5c37c45f006808a49c5085b94901a29f"
-  review_ref: "sol-pr371-d98a6d2c-20261210"
+  review_ref: "sol-pr371-d98a6d2c-20261207"
   judge_ref: "opus-acceptance-20261209-spe"
   next_step: "the chain (not the owner) ratifies the replay protocol; build the labelled set from tagged Sol calls since 2026-12-02 that carry subject and head and have an Opus ruling per finding; replay fragmented against packetised at three packet sizes within the existing approval; report calls and tokens per accepted decision and P1 agreement with the Opus labels. Harvest integration follows only after a pass."
   next_step_paths:

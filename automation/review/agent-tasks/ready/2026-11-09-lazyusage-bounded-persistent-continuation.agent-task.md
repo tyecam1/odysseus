@@ -68,7 +68,7 @@ review_evidence:
   - verdict: "approve"
     reviewer_provider: "claude-opus-5-5"
     ref: "Scoped to the evidence doc: Opus decision 2026-12-07 on PR #362 head 47ab6777 (Codex delivery 21f92aed): INDEPENDENT REVIEW APPROVE_AFTER_FIX; both fixes applied at 3ab339fe; Sol APPROVE. Condition satisfied: fixes 3ab339fe Sol-approved - chain complete under AGENTS.md Decision authority, recorded as approve."
-  - ref: "sol-pr362-21f92aed-20261210"
+  - ref: "sol-pr362-21f92aed-20261207"
     reviewer_provider: "gpt-6.2-sol"
     commit_sha: "21f92aeda5ddcb415ef9413ac16923938c62e786"
     execution_id: "28df000f-619b-47c6-873e-d172a3f8f8ff"
@@ -84,7 +84,7 @@ acceptance_decision:
   outcome: "not_yet"
   execution_id: "28df000f-619b-47c6-873e-d172a3f8f8ff"
   commit_sha: "21f92aeda5ddcb415ef9413ac16923938c62e786"
-  review_ref: "sol-pr362-21f92aed-20261210"
+  review_ref: "sol-pr362-21f92aed-20261207"
   judge_ref: "opus-acceptance-20261209-bpc"
   next_step: "read-only first: join the lab journal's service starts to the ledger for runs f9653aa8, ea747c19 and b2551245 (whose Codex deliveries merged with cross-family review: f9653aa8 -> #364, ea747c19 -> #366 and #367, b2551245 -> #371; b2551245's separate sweep delivery 6e628b5b closed unmerged). If a merged delivery's activation spans a restart with the same run and execution ids and unchanged dispatch and paid-call counts, record it at result_path with the governance events already in the ledger, and state whether the stored 604,800 s wall-clock cap is authorised or must return to 4 h. Only if no qualifying restart is on record (one that spans an activation with the same run and execution ids and unchanged dispatch and paid-call counts), restart the service once, under control, during the next activation's write; if a restart is recorded but fails those checks, record why and restart once under control. The restart itself is an operator action: this dispatch records the evidence and requests the restart; the operator performs the controlled restart during the next activation's write."
   next_step_paths:
