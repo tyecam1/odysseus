@@ -5,8 +5,8 @@ owner/PR-path items; runs c989e02b, 03609101, 5d540fd6 — Opus verdicts `narrow
 the 2026-11-29 lane repair) plus controller observations across the same runs. Consolidated
 into one decision surface at the owner's discretion; nothing here dispatches work — each item
 becomes a card/policy change only on owner approval via the normal PR path. Seven proposals:
-four advisor-proposed (A, B, F, G) and three controller findings (C, D, E), plus eighteen
-findings (H-Y; O is owner-reported), added between 2026-12-09 and 2026-12-15. Items marked
+four advisor-proposed (A, B, F, G) and three controller findings (C, D, E), plus twenty-three
+findings (H-AD; O is owner-reported), added between 2026-12-09 and 2026-12-16. Items marked
 **[advisor, corroborated]** were proposed independently by two different runs.
 
 ## A. Policy: recon-admission pause while approvals are owed **[advisor, corroborated]**
@@ -368,6 +368,110 @@ record is bound to that head; when a fact is corrected, search the whole diff fo
 form of it (dates inside ids, summaries, descriptions) before the next round; read a provider
 error by its own error code and wording, which needs its own evidence check; and record a cause
 only when it has been reproduced, otherwise label it a hypothesis.
+
+## Z. Ops: GitHub Actions has recorded no completed run on the main repository since 2026-11-06 **[controller]**
+
+Read from the Actions API on 2026-12-16 (about 04:50 UTC, times UTC): the odysseus repository
+is public, not archived or disabled, with Actions enabled and every action allowed. It lists ten
+workflows as active: nine workflow files (CI, secret scan, PR-description check, dependency
+review, container scans and others) and GitHub's Copilot pull-request reviewer. Its most recent
+completed run is "ci / PR checks" on 2026-11-06 16:54; one "dynamic" Copilot run has been queued
+since 2026-11-18 11:07, and a query for runs created from 2026-11-07 to 2026-12-16 returned that
+queued run only, although at least 100 pull requests were opened in the period. The workflow files
+were last changed on 2026-10-25. The obsidian-PhD repository, which is private and has the same
+owner, has its most recent run on 2026-12-15 22:53, which makes an account-wide minutes limit
+unlikely; misumi defines no workflows. The pull requests checked on 2026-12-16 (#418 to #424)
+report no check runs, check suites or statuses, and `dev` has no branch protection and no rulesets.
+AGENTS.md's chain step "Deterministic checks pass on the exact head or evidence (required checks,
+tests, lint)" was therefore met on its required-checks part only vacuously; tests still ran on the
+lab (the full suite ran at #420's exact head). The cause is not determined from the data read: a
+repository or account setting, or a stuck queue, are possible. Effect: the secret scan (gitleaks
+with its default rules, so credentials only) has not run on any pull request in this period, so
+credential checking rests on the reviewers' own scans. The workflows read from `dev` on 2026-12-16
+include no check for personal details or hostnames, so the AGENTS.md rule against personal details from
+private sources, and the controller's own no-hostnames checklist item, rest on reviewers whether or
+not Actions runs. The PR-description check
+script requires Summary, Linked Issue, Type of Change and "How to Test" sections and an "I searched"
+box; the descriptions of #420 to #424 lack the last four, so they would be expected to fail it if it
+ran, which is read from the script and the descriptions, not observed. Sketch: the owner looks at the repository's Actions settings
+and notifications; meanwhile the Opus decision step records its scan of the added lines in the PR's
+decision-chain section; and the merge-evaluation sweep could report "workflows defined, no
+completed run in N days" as a controller blocker so the gap is seen when it starts, not weeks later.
+
+## AA. Policy: evidence text needs a claims pass before the first Sol round **[controller]**
+
+Four pull requests were reviewed on 2026-12-16 (#420, code; #421 to #423, docs and evidence);
+between them they took 14 Sol review calls (one verdict file each): five CHANGES_REQUIRED rounds on
+the controller-written #420 and #421 and three on #423, which a lazyUsage Codex execution wrote. For #423, Sol's rounds returned CHANGES_REQUIRED on sentences that said more than
+their record: continuity of a restart finding through the write's finalisation (the join named
+only the process that served a later resume), a budget reason that read as confirming a stored cap
+the packet did not tie it to, and a wall-clock cap described as authorised when the owner's recorded
+instruction removed time limits and did not name the seven-day value (Opus later ruled that the
+2026-11-26 instruction covers a finite seven-day backstop). For #422, Sol approved the first head,
+but Opus decided NO because a status line added by an earlier fix said the 2026-12-07 section was
+not yet Sol-verified, which the card's own recorded Sol verdict on PR #371 contradicts: the
+pre-review introduced that error and the decision step caught it. The Opus pre-review before Sol
+found factual points Sol, without the repository, could not (PR #317's content); Sol found the scope
+overclaims the pre-review had tolerated. Effect: Sol calls are spent on sentence scope that a pass
+over the text can list. Sketch: extend Y with a claims pass at packet-build time: list every
+sentence that contains "verified", "authorised", "all", "passed", "no X" or a count, and name the
+record that carries each; the executor's prompt asks it to state the observed window and cite the
+record inline; the Opus pre-review runs to clean before the first Sol call, and a fix made after it
+gets the same pass.
+
+## AB. Hygiene: lazyUsage executor commits on public branches carry a personal author address **[controller]**
+
+Commits made by lazyUsage executions (checked on the two of 2026-12-16 and on five executor
+commits of 2026-12-10 and 2026-12-11, whose ids are kept in the controller's notes) have an author
+address that is not a noreply address; on the two commits of 2026-12-16 the committer address is
+the same. It is a consumer-mail address, which this record treats as personal. The authors of the
+last 100 commits on `dev` all use a noreply address. The address is deliberately not quoted here. The two
+squash merge commits checked (#422 and #423) have a noreply author and no trailer carrying it in
+their messages; that every squash merge does so is not established. The branch commits stay visible on the pull request pages of a public
+repository. Sketch: set the executor's git identity to the noreply address in the lab execution
+environment (a lab configuration change that needs an operator with lab access), and have the
+controller check each squash commit's author and body for an address after the merge, passing an
+explicit body at merge so the default list of co-authors is not used.
+
+## AC. Ops: the Codex weekly window was at 4% remaining on 2026-12-16 **[controller]**
+
+`am usage` at 2026-12-16 04:37 UTC reported Codex's primary five-hour window with 68% remaining
+(resets 08:26) and its secondary weekly window with 4% remaining, resetting 2026-12-19 12:09, so
+the weekly window opened about 2026-12-12 12:09 if it is seven days. In that window this
+controller's Sol verdict files include 25 on 2026-12-15 and 2026-12-16 (14 of them on 2026-12-16
+for #420 to #423) and 14 earlier ones from 2026-12-12 12:09 onwards on obsidian-PhD #726 and odysseus #413, #415 and
+#416; two lab
+Codex executions of 2026-12-16 are traceable (fbd16033 and 10a98dfd, about 8 and 5 minutes), and
+the lab's own Codex advisories and executions use the same Codex account (the premise of finding Y's
+scoped Codex-window statement). How the 96% was divided is not measured: a re-read
+at 04:49 returned the same 04:37 observation, so a per-call cost cannot be read from it. The
+owner's routing rule falls back from Codex to GLM, and the GLM pool is unusable until its stated
+reset (about 2026-12-20), so if the weekly allowance is used up before its reset on 2026-12-19 the
+Sol step has no second lane until then. Sketch: read `am usage` before a Sol batch and record the remaining
+percentage in the batch's output; run one Sol round per head after the Opus pre-review is clean
+(AA); keep the last of the window for code and security heads; let docs-only evidence heads wait for
+the reset when the weekly window is below an agreed floor, instead of consuming it. The floor is an
+owner choice, since the owner's instruction of 2026-12-10 is no usage ceiling and a stop only on
+real limit errors.
+
+## AD. Data: no per-finding Opus ruling joined to a Sol call was located, so the replay's labelled set is empty **[controller]**
+
+The lazyUsage run of 2026-12-16 implemented the next step of the Sol-packet-efficiency card's NOT YET
+decision (PR #422). In the lab routing log from 2026-12-02 to 2026-12-16 04:16 UTC it counted 46
+observed launches: 26 generic `codex-cli` and 20 attested `gpt-6.2-sol`; of the 20, 15 carry neither
+subject nor head, 2 head only, 3 both. No Opus ruling joined to any of them by subject, head and
+finding was located in the record checked, so the labelled set is empty and all four replay
+arms are unrun. Two further limits follow from how the calls are made: Sol calls the controller
+makes from the laptop run outside the lab, so the lab's routing log would not be expected to record
+them (the eight controller Sol calls on #420 and #421 made between 03:26 and 03:44 were not among
+the three subject-and-head records, which is consistent with that but does not show it, since
+records lacking subject or head were not matched to them), so the log may not be the universe of
+review calls; and the rulings and verdicts of this cycle are prose in
+pull request descriptions, with the verdict files on the controller's machine. Sketch: extend the
+existing review-receipt format (the receipts under `automation/review/agent-tasks/review-receipts/`
+pre-date the window) with subject, head, finding id, severity and ruling, and have the controller's
+Sol batch write the call's identifier and head beside each verdict, so a ruling can be joined to a
+call.
 
 ## Context numbers at writing time
 
