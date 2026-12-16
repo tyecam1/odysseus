@@ -1,8 +1,27 @@
 2026-11-02 audit model: Codex, GPT-6-based. The exact runtime model identifier was unavailable to that session.
 
-STATUS: packet 1 of N. Diff-level review by gpt-6.1-sol (read-only, 2026-11-02): APPROVE. Not verified by that review: transcript contents and hashes, token totals, database records, source attachment claims. The parent task still owes the replay, quality-regression and size-stress criteria.
+STATUS (2026-11-02 audit section only; acceptance is NOT YET): packet 1 of N. Diff-level review by gpt-6.1-sol (read-only, 2026-11-02): APPROVE. Not verified by that review: transcript contents and hashes, token totals, database records, source attachment claims. The parent task still owes the replay, quality-regression and size-stress criteria.
 
 # Sol packet efficiency: evidence audit and admission contract
+
+## 2026-12-16 replay evidence
+
+**Acceptance remains NOT YET.** The lab recorded 20 model-attested Sol launches
+from 2 December through 16 December at 04:16 UTC. Three completed review calls
+carried both subject and head. The available evidence supplied zero
+finding-level Opus rulings bound to those calls, so the labelled set is empty.
+The two public candidates are separate heads of PR #414. Its description
+records Sol's findings and follow-up, and requests an Opus decision.
+[PR #414](https://github.com/tyecam1/odysseus/pull/414)
+
+The [replay record](2026-10-01-sol-packet-efficiency-replay.md) records the
+candidate audit, the proposed protocol and the verification still due. The
+canonical in-process preflight declined the code-review unit (`provider
+codex: unknown: launch outcome not recorded`) while a Codex launch had no
+recorded outcome. Protocol ratification is pending. All four replay arms
+remain unrun, so calls and tokens per accepted decision, P1 agreement, and a
+safe packet size are undetermined. Harvest integration remains gated on a
+replay pass.
 
 ## 2026-12-07 acceptance evidence
 
