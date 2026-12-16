@@ -467,8 +467,8 @@ two of the three activations named by the December 9 NOT YET decision
 (`b2551245`) the join names only the process that served the 13:57:09 resume
 and gives no timestamp or process for the write's finalisation, so for that
 activation the finding is limited to the observed resume and a restart before
-finalisation is not excluded. Rechecked
-under `estate-queue-priority-execution@v2` with the canonical preflight on an
+finalisation is not excluded. The recheck ran
+under `estate-queue-priority-execution@v2` with the canonical preflight, on an
 in-memory copy of the read-only lab database. The bundled client had no
 configured backend and loopback HTTP was unreachable from the worker.
 Preflight confirmed the lab worker and controller retention
@@ -527,14 +527,17 @@ a restart-surviving merged write is still owed.
   terminal counts are not tied here to each run's stored limit. The earlier repeat-failure
   exhaustion remains recorded on `0e999131`. The three named runs supply
   no terminal `stopped` evidence for the operator-stop gate.
-- **The stored 604,800-second cap is authorised.** The owning card records
+- **The stored 604,800-second cap is the value merged under the owner's
+  instruction to remove time limits.** The owning card records
   the original four-hour default. The November 26 owner instruction to remove
   deadlines and time limits is quoted in the description of merged PR #317,
   which implemented it by replacing the four-hour default with a finite
-  seven-day backstop. That
-  supersedes the 14,400-second budget row and the November 30 "explicit
-  matching limits" remark above, for wall-clock time only. Provider admission, paid-call limits and the
-  remaining guardrails still apply. [PR #317](https://github.com/tyecam1/odysseus/pull/317)
+  seven-day backstop. The instruction does not name the seven-day value. This
+  record treats the merge as changing the stored default, and the 14,400-second
+  budget row and the November 30 "explicit matching limits" remark above as
+  superseded for wall-clock time only; whether the value needs separate owner
+  confirmation is left to the Opus decision. Provider admission, paid-call
+  limits and the remaining guardrails still apply. [PR #317](https://github.com/tyecam1/odysseus/pull/317)
 
 ### Controlled restart request
 
