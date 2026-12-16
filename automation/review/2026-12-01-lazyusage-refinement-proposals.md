@@ -493,27 +493,29 @@ pre-date the window) with subject, head, finding id, severity and ruling, and ha
 Sol batch write the call's identifier and head beside each verdict, so a ruling can be joined to a
 call.
 
-## AE. Controller: skipped chain steps (verification, acceptance) were not dispatched while Codex was open **[controller]**
+## AE. Code: skipped chain steps (verification, acceptance) were not dispatched while Codex was open **[controller]**
 
-On 16 December, with the Codex weekly window at 98% remaining, a fresh run (644c3432, dev 489d6a39) dispatched nothing:
+On 16 December, with `am usage` reporting the Codex weekly window at 98% remaining at 21:13 UTC (finding AC's 04:37 reading was 4%; the early reset is not explained here), a fresh run (644c3432, dev 489d6a39) dispatched nothing:
 0 paid calls, 8 no-delivery turns and 9 tool calls, ended `budget_exhausted` on `max_no_delivery_turns` 38 minutes
 after it started (finding D's charge, at the 300 s recheck). Its checkpoint's `skipped` map (read from `am lazy status`;
-this is how to read skip reasons) listed 40 cards: `awaiting_owner_approval` 11, `awaiting_owner_acceptance` 8,
+this is how to read skip reasons) listed 40 cards (the map keeps at most 40, so these counts are lower bounds): `awaiting_owner_approval` 11, `awaiting_owner_acceptance` 8,
 `execution_host_not_a_worker` 6, `awaiting_verification` 4, `requires_zotero_unavailable` 3,
 `execution_host_unresolved` 3, `protected_handoff` 2, `write_scope_missing` 2, `requires_mcp_unavailable` 1.
-Twelve of the 40 (8 acceptance, 4 verification) wait on steps that the 2026-12-02 decision rule gives to the
-Sol-then-Opus chain rather than to the owner, and the run dispatched none of them. Its owed-review list held 38 items,
+Twelve of the 40 (8 acceptance, 4 verification) wait on steps that AGENTS.md's decision-authority chain (deterministic checks, then Sol, then Opus) decides rather than the owner, and the runtime has no step that dispatches them. Its owed-review list held 38 items,
 25 of them of the same kind (11 verification, 10 owner_acceptance, 4 independent_review) and 13 waiting on owner approval.
 Finding N covers partial deliveries judged NOT YET; it does not cover a step that runs a verification or an acceptance
 decision for an owed item.
+Finding F (rank verification first) and A's last sentence assume a verification that can be dispatched; this finding is that none exists for an owed debt.
 Effect: idle Codex usage, which is what lazyUsage exists to spend, goes unspent while delivered work waits for a
 verification or a decision.
-Sketch: when a card is skipped as `awaiting_verification` or `awaiting_owner_acceptance` and the Codex pool is open,
-dispatch the verification (a Sol call on the recorded head, tagged with subject, head and function) and record the Opus
-decision as the next step; park only on a real provider limit.
-Not checked: why these skips did not lead to a dispatch (the run's code path was not read), whether the
-`awaiting_owner_acceptance` skips come from the card's own gate or from a ledger outcome, and what the 9 host skips
-share (the earlier host findings may cover them).
+Sketch: add a step that runs the owed chain step on the recorded head (deterministic checks, then a Sol call tagged with
+subject, head and function), returns the result for the controller to record on the card, and queues the Opus decision.
+The runtime has no step that dispatches either: `_recent_blocker` (src/lazy_usage_runtime.py) returns both codes from an
+owed debt, to stop a finalised write being implemented again, and the debt clears only from records on the owner card
+(passing `verification_evidence`, a settled status or an Opus `acceptance_decision`) or an explicit supersession. Both
+acceptance paths come from an owed `owner_acceptance` debt (after recorded verification, or after a
+`delivered_pending_acceptance` outcome at the same revision), not from the card's own gate; which path each of the 8
+took was not read. Not checked: what the 9 host skips share (the earlier host findings may cover them).
 
 ## Context numbers at writing time
 
