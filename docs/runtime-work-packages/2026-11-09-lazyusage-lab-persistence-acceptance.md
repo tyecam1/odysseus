@@ -523,8 +523,10 @@ a restart-surviving merged write is still owed.
   no terminal `stopped` evidence for the operator-stop gate.
 - **The stored 604,800-second cap is authorised.** The owning card records
   the original four-hour default. The November 26 owner instruction
-  recorded in merged PR #317 superseded that default, retaining seven
-  days as a finite backstop. Provider admission, paid-call limits and the
+  recorded in merged PR #317 removed time limits; PR #317, implementing it,
+  replaced the four-hour default with a finite seven-day backstop. That
+  supersedes the 14,400-second budget row and the November 30 "explicit
+  matching limits" remark above, for wall-clock time only. Provider admission, paid-call limits and the
   remaining guardrails still apply. [PR #317](https://github.com/tyecam1/odysseus/pull/317)
 
 ### Controlled restart request
