@@ -217,7 +217,9 @@ def _glm_account_limit_reset(text, now: Optional[datetime] = None) -> Optional[s
         reset = reset.replace(second=0, microsecond=0) + timedelta(minutes=1)
     if reset <= (now or datetime.now(timezone.utc)).astimezone(timezone.utc):
         return None
-    return reset.astimezone().strftime("%Y-%m-%d %H:%M")
+    # The shared parser reads the stamp with the host offset in force NOW, so write it with that same offset
+    # (not the offset in force at the reset time: a clock change in between would shift the wait by an hour).
+    return reset.astimezone(datetime.now().astimezone().tzinfo).strftime("%Y-%m-%d %H:%M")
 
 
 def provider_allows_dispatch(provider: str, *, now: Optional[datetime] = None,

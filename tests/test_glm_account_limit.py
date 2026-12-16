@@ -26,7 +26,9 @@ def _message(reset):
 
 
 def _as_utc(stamp):
-    return datetime.strptime(stamp, "%Y-%m-%d %H:%M").astimezone(timezone.utc)
+    # Read the stamp with the host offset in force now, exactly as the shared parser does.
+    return datetime.strptime(stamp, "%Y-%m-%d %H:%M").replace(
+        tzinfo=datetime.now().astimezone().tzinfo).astimezone(timezone.utc)
 
 
 def test_account_limit_records_the_stated_reset_not_a_fifteen_minute_retry(tmp_path, monkeypatch, glm_health_db):
@@ -41,7 +43,8 @@ def test_account_limit_records_the_stated_reset_not_a_fifteen_minute_retry(tmp_p
     assert health["state"] == "quota_exhausted" and health["allowed"] is False
     assert health["retry_after_assumed"] is False
     retry = datetime.fromisoformat(health["retry_after"])
-    assert reset <= retry <= reset + timedelta(minutes=1, seconds=1)
+    # The message carries whole seconds, so compare at that resolution.
+    assert reset.replace(microsecond=0) <= retry <= reset + timedelta(minutes=1, seconds=1)
 
 
 def test_a_reset_already_past_keeps_the_short_retry(tmp_path, monkeypatch, glm_health_db):
