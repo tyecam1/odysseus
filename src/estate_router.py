@@ -191,8 +191,8 @@ def _glm_contextual_429(stderr: str) -> bool:
                for line in stderr.splitlines())
 
 
-# Anchored at the start of the result (after a short prefix such as "API Error: Request rejected (429) · "), so
-# text echoed later in a message cannot match; this narrows the pattern but cannot prove who wrote the text.
+# Anchored at the start of the result (after a prefix of at most 80 characters containing no "["), so text
+# echoed after a "[" cannot match; this narrows the pattern but cannot prove who wrote the text.
 _GLM_ACCOUNT_LIMIT = re.compile(
     r"\A[^\[]{0,80}\[1310\]\[[^\]]*?limit exhausted[^\]]*?reset at (\d{4}-\d{2}-\d{2} \d{1,2}:\d{2}(?::\d{2})?)\]", re.I)
 # The provider's zone for the stamp is INFERRED, not stated: the request id in the same message embeds the server
@@ -216,8 +216,9 @@ def _glm_account_limit_reset(text, now: Optional[datetime] = None) -> Optional[s
     whole minute (the shared parser drops seconds, and a probe a few seconds early would meet the same message
     and re-park). A stamp that is not in the future (judged before rounding) cannot be believed, because the
     provider has just reported the limit: that is returned as `_GLM_RESET_PASSED`, which the caller turns into an
-    assumed wait of `_GLM_STALE_RESET_WAIT`, so a wrong zone costs one probe per hour until the real reset, not
-    one per 15 minutes. A future stamp feeds the same "try again at" parser as Codex's usage limit, which caps
+    assumed wait of `_GLM_STALE_RESET_WAIT`, so when the real reset is later than the inferred one, probes after
+    the inferred time are an hour apart until it, not 15 minutes apart. If the real reset is earlier, the pool
+    reopens late. A future stamp feeds the same "try again at" parser as Codex's usage limit, which caps
     the wait at seven days."""
     match = _GLM_ACCOUNT_LIMIT.search(text[:1000]) if isinstance(text, str) else None
     if not match:
