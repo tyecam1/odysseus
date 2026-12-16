@@ -398,9 +398,8 @@ completed run in N days" as a controller blocker so the gap is seen when it star
 ## AA. Policy: evidence text needs a claims pass before the first Sol round **[controller]**
 
 Four pull requests were reviewed on 2026-12-16 (#420, code; #421 to #423, docs and evidence);
-between them they took 14 Sol review calls (one verdict file each), five of the first rounds'
-CHANGES_REQUIRED on controller-written text (#420, #421) and three on #423, which a lazyUsage Codex
-execution wrote. For #423, Sol's rounds returned CHANGES_REQUIRED on sentences that said more than
+between them they took 14 Sol review calls (one verdict file each): five CHANGES_REQUIRED rounds on
+the controller-written #420 and #421 and three on #423, which a lazyUsage Codex execution wrote. For #423, Sol's rounds returned CHANGES_REQUIRED on sentences that said more than
 their record: continuity of a restart finding through the write's finalisation (the join named
 only the process that served a later resume), a budget reason that read as confirming a stored cap
 the packet did not tie it to, and a wall-clock cap described as authorised when the owner's recorded
