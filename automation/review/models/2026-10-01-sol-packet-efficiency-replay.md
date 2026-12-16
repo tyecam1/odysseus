@@ -1,7 +1,8 @@
 # Sol packet efficiency paired replay
 
-Written by lazyUsage execution fbd16033 (Codex, `gpt-6.2-sol`), so the Sol verification
-still owed is of text a Sol execution wrote, and the Opus ruling follows it.
+Written by lazyUsage execution fbd16033 (Codex, `gpt-6.2-sol`) and revised in PR #422 after an
+Opus pre-review, so the Sol verification still owed is of text a Sol execution wrote, and the
+Opus ruling follows it.
 
 **2026-12-16 · Inconclusive.** The labelled set is empty in the evidence checked.
 Protocol ratification and the paired replay are pending. The owning task
@@ -60,9 +61,9 @@ covers observed launches in the estate routing log.
 | Candidates with a traceable Opus ruling per finding | 0 |
 | Eligible labelled findings | 0 |
 
-The launch-kind rows partition the 46 only if the window holds no other kind of launch.
-The evidence checked does not separate any other kind, and this record does not say
-where the pending Codex launch seen in the lab log is counted.
+The 26 and 20 rows sum to the 46 launches counted. This record does not establish whether
+the pending Codex launch seen in the lab log met the window and launch filters, or which
+row would count it.
 
 | Candidate | Sol review | Label disposition |
 | --- | --- | --- |

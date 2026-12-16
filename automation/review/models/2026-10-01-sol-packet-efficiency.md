@@ -1,6 +1,6 @@
 2026-11-02 audit model: Codex, GPT-6-based. The exact runtime model identifier was unavailable to that session.
 
-STATUS (2026-11-02 audit section only; the 2026-12-07 and 2026-12-16 sections below are not yet Sol-verified, and acceptance is NOT YET): packet 1 of N. Diff-level review by gpt-6.1-sol (read-only, 2026-11-02): APPROVE. Not verified by that review: transcript contents and hashes, token totals, database records, source attachment claims. The parent task still owes the replay, quality-regression and size-stress criteria.
+STATUS (2026-11-02 audit section only; acceptance is NOT YET): packet 1 of N. Diff-level review by gpt-6.1-sol (read-only, 2026-11-02): APPROVE. Not verified by that review: transcript contents and hashes, token totals, database records, source attachment claims. The parent task still owes the replay, quality-regression and size-stress criteria.
 
 # Sol packet efficiency: evidence audit and admission contract
 
