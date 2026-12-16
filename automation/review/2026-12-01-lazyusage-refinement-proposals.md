@@ -5,8 +5,8 @@ owner/PR-path items; runs c989e02b, 03609101, 5d540fd6 — Opus verdicts `narrow
 the 2026-11-29 lane repair) plus controller observations across the same runs. Consolidated
 into one decision surface at the owner's discretion; nothing here dispatches work — each item
 becomes a card/policy change only on owner approval via the normal PR path. Seven proposals:
-four advisor-proposed (A, B, F, G) and three controller findings (C, D, E), plus twenty-four
-findings (H-AE; O is owner-reported), added between 2026-12-09 and 2026-12-16. Items marked
+four advisor-proposed (A, B, F, G) and three controller findings (C, D, E), plus twenty-three
+findings (H-AD; O is owner-reported), added between 2026-12-09 and 2026-12-16. Items marked
 **[advisor, corroborated]** were proposed independently by two different runs.
 
 ## A. Policy: recon-admission pause while approvals are owed **[advisor, corroborated]**
@@ -55,6 +55,26 @@ waiting).
 Sketch: the idle/frontier branch's `_charge(run, no_delivery_turns=1)` call (visible in
 src/lazy_usage_runtime.py:1849 region) — skip the charge when the pause reason is
 frontier/provider parking; test with a synthetic parked tick sequence.
+
+Update 2026-12-16: the same charge ended run 73a75f9d on `max_no_delivery_turns` (8) at 3 paid
+calls, about an hour after it started. Its three executions each ended without a delivery the
+runtime counts (one `awaiting_approval`, two `unverified`; their evidence was merged as #422 and #423
+in the following minutes), which charged 3. From 04:33 UTC its turns found no eligible card and
+parked at the 300 s recheck, which would account for the other 5 (the counter read 5 at 04:45 and
+8 when the run ended, by 05:01); the skip reasons of those turns were not read, so that cause is an
+inference. The provider-window half of this finding now exists: a turn is charge-free only when a
+card was skipped for `provider_usage_window` (it parks at 900 s). A provider whose health is not
+allowed, for example a stated account-limit reset (finding X), is still charged, as is the frontier
+half described above. The counter is shared with failed turns and no-delivery executions and
+resets only on a clean delivery, so the empty turns a run can take are 8 minus the counter when the
+wait begins (five here). Each empty turn made no paid call in this run and charges one tool call.
+Sketch addition: key the charge-free park on the skip codes for owner approval, owed verification
+and provider health (a card left `awaiting_approval` within one activation is recorded as
+`attempted_this_activation`, which would need to be included), and bound the uncharged wait by
+`max_tool_calls` and the seven-day `max_seconds`. This would change item 4 of the
+bounded-persistent-continuation card ("eight consecutive no-delivery continuation turns" and its
+"do not wait forever or repeatedly poll" rule); that card's current NOT YET decision concerns
+restart and disconnect persistence, not this charge.
 
 ## E. Code: queue visibility should not depend on deploys **[controller]**
 
@@ -472,25 +492,6 @@ existing review-receipt format (the receipts under `automation/review/agent-task
 pre-date the window) with subject, head, finding id, severity and ruling, and have the controller's
 Sol batch write the call's identifier and head beside each verdict, so a ruling can be joined to a
 call.
-
-## AE. Policy: empty-frontier rechecks spend the no-delivery budget, so a wait for the owner ends the run **[controller]**
-
-Run 73a75f9d (2026-12-16) ended `budget_exhausted` with terminal reason `max_no_delivery_turns` (8)
-at 3 paid calls and no failures, about an hour after it started. Its three executions each ended
-without a delivery (one `awaiting_approval`, two `unverified` evidence records); from 04:33 UTC its
-turns found no eligible card and parked with the recheck interval of 300 s (`RECHECK_SECONDS`). In
-`src/lazy_usage_runtime.py` on `dev`, a turn with no eligible frontier charges one no-delivery turn
-before parking; the only exception is the case where every admissible card waits on a
-provider-stated reset, which parks without a charge. The run's counter read 5 at 04:45 and 8 when
-it ended at 05:01. So an empty frontier whose cause is a wait on the owner's approval, on a
-verification step or on a review window is charged like unproductive work, and a run in that
-state cannot outlast about eight rechecks. Effect: each such wait needs a fresh activation, which
-needs the controller; no paid call is wasted, but the run's persistence is spent on waiting.
-Sketch: treat an empty frontier whose recorded cause is an external wait (owed owner approvals,
-owed verification, a provider window) as the provider-window case already is, parking without a
-charge and with a backed-off recheck, and keep the charge for an empty frontier with no recorded
-cause. Whether persistence should survive such waits is the question the bounded-persistent-
-continuation card's NOT YET decision is about, so the change belongs to that card's chain.
 
 ## Context numbers at writing time
 
