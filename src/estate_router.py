@@ -210,9 +210,9 @@ def _glm_account_limit_reset(text, now: Optional[datetime] = None) -> Optional[s
     """When z.ai's account-level (weekly or monthly) limit resets, as a host wall-clock stamp, else None;
     `_GLM_RESET_PASSED` when the message is the provider's limit message but its stamp is not in the future.
 
-    Only a real API rejection reaches this (the caller requires `is_error` with HTTP status 429), and only a
-    result that starts with the provider's error code and wording counts: any other 429 text keeps the short
-    rate-limit retry. The stamp is read in the provider's zone (an inference, see above) and rounded up to the next
+    Only a launcher result that reports `is_error` with an integer `api_error_status` of 429 reaches this, and
+    only a result that starts with the `[1310]` error code and wording counts: any other 429 text keeps the short
+    rate-limit retry. Nothing here proves who wrote the text. The stamp is read in the provider's zone (an inference, see above) and rounded up to the next
     whole minute (the shared parser drops seconds, and a probe a few seconds early would meet the same message
     and re-park). A stamp that is not in the future (judged before rounding) cannot be believed, because the
     provider has just reported the limit: that is returned as `_GLM_RESET_PASSED`, which the caller turns into an
@@ -227,14 +227,18 @@ def _glm_account_limit_reset(text, now: Optional[datetime] = None) -> Optional[s
         reset = datetime.strptime(match[1], "%Y-%m-%d %H:%M:%S" if match[1].count(":") == 2 else "%Y-%m-%d %H:%M")
     except ValueError:
         return None
-    reset = reset.replace(tzinfo=_GLM_SERVER_ZONE).astimezone(timezone.utc)
-    if reset <= (now or datetime.now(timezone.utc)).astimezone(timezone.utc):
-        return _GLM_RESET_PASSED
-    if reset.second or reset.microsecond:
-        reset = reset.replace(second=0, microsecond=0) + timedelta(minutes=1)
-    # The shared parser reads the stamp with the host offset in force NOW, so write it with that same offset
-    # (not the offset in force at the reset time: a clock change in between would shift the wait by an hour).
-    return reset.astimezone(datetime.now().astimezone().tzinfo).strftime("%Y-%m-%d %H:%M")
+    try:
+        reset = reset.replace(tzinfo=_GLM_SERVER_ZONE).astimezone(timezone.utc)
+        if reset <= (now or datetime.now(timezone.utc)).astimezone(timezone.utc):
+            return _GLM_RESET_PASSED
+        if reset.second or reset.microsecond:
+            reset = reset.replace(second=0, microsecond=0) + timedelta(minutes=1)
+        # The shared parser reads the stamp with the host offset in force when it runs, so write it with the
+        # offset in force now (not the one at the reset time). A clock change between this call and the parser's
+        # own read could still shift the wait by an hour; the two reads are microseconds apart.
+        return reset.astimezone(datetime.now().astimezone().tzinfo).strftime("%Y-%m-%d %H:%M")
+    except OverflowError:
+        return None     # a stamp at the edge of the calendar is not a usable reset: keep the short retry
 
 
 def provider_allows_dispatch(provider: str, *, now: Optional[datetime] = None,

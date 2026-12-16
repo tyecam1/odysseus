@@ -132,8 +132,10 @@ def test_other_rejections_keep_their_classification(tmp_path, monkeypatch, glm_h
 @pytest.mark.parametrize("text", [
     None, 5, "", "[1310][Limit Exhausted reset at 2026-12-20 20:14:26", "[1311][Limit Exhausted. reset at 2026-12-20 20:14:26]",
     "[1310][Limit Exhausted. reset at 2026-13-45 20:14:26]",
+    "[1310][Limit Exhausted. reset at 0001-01-01 00:00:00]",
+    "[1310][Limit Exhausted. reset at 9999-12-31 23:59:59]",
     "echoed text [note] " + ACCOUNT_LIMIT.split("· ")[1],
     "x" * 100 + ACCOUNT_LIMIT.split("· ")[1],
 ])
-def test_helper_ignores_anything_but_the_providers_own_wording(text):
+def test_helper_only_accepts_the_expected_message_shape(text):
     assert estate_router._glm_account_limit_reset(text, now=NOW) is None
