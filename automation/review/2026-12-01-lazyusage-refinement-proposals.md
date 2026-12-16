@@ -391,8 +391,8 @@ days" as a controller blocker so the gap is seen when it starts, not weeks later
 
 ## AA. Policy: executor-written evidence needs a claims pass before the first Sol round **[controller]**
 
-Four evidence or docs pull requests were reviewed on 2026-12-16 (#420 to #423); between them
-they took 14 Sol review calls. For #423, written by a lazyUsage Codex execution, three of four
+Four pull requests were reviewed on 2026-12-16 (#420, code; #421 to #423, docs and evidence);
+between them they took 14 Sol review calls (one verdict file each). For #423, written by a lazyUsage Codex execution, three of four
 Sol rounds returned CHANGES_REQUIRED on sentences that said more than their record: continuity of
 a restart finding through the write's finalisation (the join named only the process that served a
 later resume), a budget reason that read as confirming a stored cap the packet did not tie it to,
@@ -424,8 +424,8 @@ done for #422 and #423.
 
 `am usage` at 2026-12-16 04:37 UTC reported Codex's primary five-hour window with 68% remaining
 (resets 08:26) and its secondary weekly window with 4% remaining, resetting 2026-12-19 12:09. This
-controller made 25 Sol review calls across 2026-12-15 and 2026-12-16 (14 of them on 2026-12-16 for
-#420 to #423); three lab Codex executions also ran on 2026-12-16 (7 to 8 minutes each), and the
+controller wrote 25 Sol verdict files across 2026-12-15 and 2026-12-16 (14 of them on 2026-12-16 for
+#420 to #423); three lab Codex executions also ran on 2026-12-16 (about 5 to 8 minutes each), and the
 lab's own advisories draw on the same window. How the 96% was divided is not measured: the
 reading's observation time did not change across later rounds (04:49), so a per-call cost cannot
 be read from it. The GLM pool is also unusable until its stated reset (about 2026-12-20), so
