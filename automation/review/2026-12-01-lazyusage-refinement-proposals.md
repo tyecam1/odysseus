@@ -56,6 +56,26 @@ Sketch: the idle/frontier branch's `_charge(run, no_delivery_turns=1)` call (vis
 src/lazy_usage_runtime.py:1849 region) — skip the charge when the pause reason is
 frontier/provider parking; test with a synthetic parked tick sequence.
 
+Update 2026-12-16: the same charge probably ended run 73a75f9d on `max_no_delivery_turns` (8) at 3 paid
+calls, about an hour after it started. Its three executions each ended without a delivery the
+runtime counts (one `awaiting_approval`, two `unverified`; their evidence was merged as #422 and #423
+in the following minutes), which charged 3. From 04:33 UTC its turns found no eligible card and
+parked at the 300 s recheck, which would account for the other 5 (the counter read 5 at 04:45 and
+8 when the run ended, by 05:01); the skip reasons of those turns were not read, so that cause is an
+inference. The provider-window half of this finding now exists: a turn is charge-free only when a
+card was skipped for `provider_usage_window` (it parks at 900 s). A provider whose health is not
+allowed, for example a stated account-limit reset (finding X), is still charged, as is the frontier
+half described above. The counter is shared with failed turns and no-delivery executions and
+resets only on a clean delivery, so the empty turns a run can take are 8 minus the counter when the
+wait begins (five here, by that inference). Each empty turn made no paid call in this run and charges one tool call.
+Sketch addition: key the charge-free park on the skip codes for owner approval, owed verification
+and provider health (a card left `awaiting_approval` within one activation is recorded as
+`attempted_this_activation`, which would need to be included), and bound the uncharged wait by
+`max_tool_calls` and the seven-day `max_seconds`. This would change item 4 of the
+bounded-persistent-continuation card ("eight consecutive no-delivery continuation turns" and its
+"do not wait forever or repeatedly poll" rule); that card's current NOT YET decision concerns
+restart and disconnect persistence, not this charge.
+
 ## E. Code: queue visibility should not depend on deploys **[controller]**
 
 Cards reach the frontier only via the deploy working tree
@@ -309,9 +329,9 @@ would be 12:14 UTC, an inference described in the sketch). Times below are UTC. 
 four failed GLM launches against it: executions 249f3b5d, ce43edd8 and dac3ade2 in run 628db4c7
 (parked at 21:41, 22:11 and 22:52) and one more at 23:13 in its successor run 3fc311b9
 (identified here by run and time only). Run 3fc311b9's counters record one paid call for its
-launch; run 628db4c7's counters could not be rechecked when this was written, and no provider
-billing record was checked, so neither budget use nor what the provider charged is claimed for
-the other three. The dac3ade2 launch, on a reconnaissance card, took 179 s. After the 22:11 failure the recorded
+launch; run 628db4c7's counters could not be rechecked when this was written, so budget use is
+not claimed for its three launches. No provider billing record was checked for any of the four
+launches, so what the provider charged is not claimed. The dac3ade2 launch, on a reconnaissance card, took 179 s. After the 22:11 failure the recorded
 provider health was `rate_limited`, "provider rate limited", with a retry 15 minutes after that
 outcome (22:26:09); the next launch was admitted under that snapshot. Run 628db4c7's ledger
 labels its launches `quota_parked` and its pause reason reads "provider-stated reset pending",
@@ -357,7 +377,7 @@ carrying the old date, which made the next Sol check fail and cost one more roun
 recorded a misread provider error as an Opus outage; Sol approved it with the provider and the
 parked status marked unchecked. The error code in the captured message exposed it, and it was corrected
 at the Opus step. (3) Finding V gave a cause for a missing pass count that was wrong; a
-three-line test showed the real one.
+three-line test showed the real one (a duplicate `-q` making `-qq`; see V).
 Intended effect: verdict, head and date errors like (1) are caught by a cheap check at packet
 build, and (2) and (3) by the evidence and reproduction rules below, instead of by repeated
 review rounds, so review budget goes to real defects. Review rounds and the lab's own advisories draw on one
