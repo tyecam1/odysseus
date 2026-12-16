@@ -387,8 +387,9 @@ tests, lint)" was therefore met on its required-checks part only vacuously; test
 lab (the full suite ran at #420's exact head). The cause is not determined from the data read: a
 repository or account setting, or a stuck queue, are possible. Effect: the secret scan (gitleaks
 with its default rules, so credentials only) has not run on any pull request in this period, so
-credential checking rests on the reviewers' own scans. The AGENTS.md rule against personal details
-and hostnames was never automated and rests on reviewers either way. The PR-description check
+credential checking rests on the reviewers' own scans. The workflows read from `dev` on 2026-12-16
+include no check for personal details or hostnames, so the AGENTS.md rule against them rests on
+reviewers whether or not Actions runs. The PR-description check
 script requires Summary, Linked Issue, Type of Change and "How to Test" sections and an "I searched"
 box; the descriptions of #420 to #424 lack the last four, so they would be expected to fail it if it
 ran, which is read from the script and the descriptions, not observed. Sketch: the owner looks at the repository's Actions settings
@@ -423,9 +424,9 @@ Commits made by lazyUsage executions (checked on the two of 2026-12-16 and on fi
 commits of 2026-12-10 and 2026-12-11, whose ids are kept in the controller's notes) have an author
 address that is not a noreply address; on the two commits of 2026-12-16 the committer address is
 the same. It is a consumer-mail address, which this record treats as personal. The authors of the
-last 100 commits on `dev` all use a noreply address. The address is deliberately not quoted here. Squash
-merges keep it out of `dev`: the two merge commits checked (#422 and #423) have the noreply author
-and no trailer carrying it. The branch commits stay visible on the pull request pages of a public
+last 100 commits on `dev` all use a noreply address. The address is deliberately not quoted here. The two
+squash merge commits checked (#422 and #423) have a noreply author and no trailer carrying it in
+their messages; that every squash merge does so is not established. The branch commits stay visible on the pull request pages of a public
 repository. Sketch: set the executor's git identity to the noreply address in the lab execution
 environment (a lab configuration change that needs an operator with lab access), and have the
 controller check each squash commit's author and body for an address after the merge, passing an
@@ -459,9 +460,11 @@ observed launches: 26 generic `codex-cli` and 20 attested `gpt-6.2-sol`; of the 
 subject nor head, 2 head only, 3 both. No Opus ruling joined to any of them by subject, head and
 finding was located in the record checked, so the labelled set is empty and all four replay
 arms are unrun. Two further limits follow from how the calls are made: Sol calls the controller
-makes from the laptop do not appear in the lab's routing log (the eight controller Sol calls on #420
-and #421 made between 03:26 and 03:44 are not among the three subject-and-head candidates), so the
-log cannot be the universe of review calls; and the rulings and verdicts of this cycle are prose in
+makes from the laptop run outside the lab, so the lab's routing log would not be expected to record
+them (the eight controller Sol calls on #420 and #421 made between 03:26 and 03:44 were not among
+the three subject-and-head records, which is consistent with that but does not show it, since
+records lacking subject or head were not matched to them), so the log may not be the universe of
+review calls; and the rulings and verdicts of this cycle are prose in
 pull request descriptions, with the verdict files on the controller's machine. Sketch: extend the
 existing review-receipt format (the receipts under `automation/review/agent-tasks/review-receipts/`
 pre-date the window) with subject, head, finding id, severity and ruling, and have the controller's
