@@ -389,8 +389,9 @@ repository or account setting, or a stuck queue, are possible. Effect: the secre
 with its default rules, so credentials only) has not run on any pull request in this period, so
 credential checking rests on the reviewers' own scans. The AGENTS.md rule against personal details
 and hostnames was never automated and rests on reviewers either way. The PR-description check
-(Summary, Linked Issue, Type of Change, "How to Test" and the "I searched" box) would fail
-#420 to #424 once Actions runs again. Sketch: the owner looks at the repository's Actions settings
+script requires Summary, Linked Issue, Type of Change and "How to Test" sections and an "I searched"
+box; the descriptions of #420 to #424 lack the last four, so they would be expected to fail it if it
+ran, which is read from the script and the descriptions, not observed. Sketch: the owner looks at the repository's Actions settings
 and notifications; meanwhile the Opus decision step records its scan of the added lines in the PR's
 decision-chain section; and the merge-evaluation sweep could report "workflows defined, no
 completed run in N days" as a controller blocker so the gap is seen when it starts, not weeks later.
@@ -418,16 +419,17 @@ gets the same pass.
 
 ## AB. Hygiene: lazyUsage executor commits on public branches carry a personal author address **[controller]**
 
-Commits made by lazyUsage executions (checked on `da5432af` and `5c03f3cc` of 2026-12-16, and on
-the executor commits `f1ea8b22`, `9eb84548`, `9bab0319` and `dbaf6fcf` of 2026-12-10 and
-`6e5b46e9` of 2026-12-11) have an author and committer address that is not a noreply address,
-while the last 100 commits on `dev` all do. The address is deliberately not quoted here. Squash
-merges keep it out of `dev`: the merge commits of #422 and #423 have the noreply author and no
-trailer carrying it. The branch commits stay visible on the pull request pages of a public
+Commits made by lazyUsage executions (checked on the two of 2026-12-16 and on five executor
+commits of 2026-12-10 and 2026-12-11, whose ids are kept in the controller's notes) have an author
+address that is not a noreply address; on the two commits of 2026-12-16 the committer address is
+the same. It is a consumer-mail address, which this record treats as personal. The authors of the
+last 100 commits on `dev` all use a noreply address. The address is deliberately not quoted here. Squash
+merges keep it out of `dev`: the two merge commits checked (#422 and #423) have the noreply author
+and no trailer carrying it. The branch commits stay visible on the pull request pages of a public
 repository. Sketch: set the executor's git identity to the noreply address in the lab execution
-environment (a lab configuration change that needs an operator with lab access), and have the Opus
-decision step check the merge commit's author and body for an address and say so in the PR's
-decision-chain section.
+environment (a lab configuration change that needs an operator with lab access), and have the
+controller check each squash commit's author and body for an address after the merge, passing an
+explicit body at merge so the default list of co-authors is not used.
 
 ## AC. Ops: the Codex weekly window was at 4% remaining on 2026-12-16 **[controller]**
 
@@ -437,17 +439,19 @@ the weekly window opened about 2026-12-12 12:09 if it is seven days. In that win
 controller's Sol verdict files include 25 on 2026-12-15 and 2026-12-16 (14 of them on 2026-12-16
 for #420 to #423) and about 13 earlier ones on obsidian-PhD #726, #413, #415 and #416; two lab
 Codex executions of 2026-12-16 are traceable (fbd16033 and 10a98dfd, about 8 and 5 minutes), and
-the lab's own advisories draw on the same window. How the 96% was divided is not measured: a re-read
-at 04:49 returned the same 04:37 observation, so a per-call cost cannot be read from it. The GLM
-pool is also unusable until its stated reset (about 2026-12-20), so when the weekly window ends the
-Sol step has no second lane. Sketch: read `am usage` before a Sol batch and record the remaining
+the lab's own Codex advisories and executions use the same Codex account (the premise of finding Y's
+scoped Codex-window statement). How the 96% was divided is not measured: a re-read
+at 04:49 returned the same 04:37 observation, so a per-call cost cannot be read from it. The
+owner's routing rule falls back from Codex to GLM, and the GLM pool is unusable until its stated
+reset (about 2026-12-20), so if the weekly allowance is used up before its reset on 2026-12-19 the
+Sol step has no second lane until then. Sketch: read `am usage` before a Sol batch and record the remaining
 percentage in the batch's output; run one Sol round per head after the Opus pre-review is clean
 (AA); keep the last of the window for code and security heads; let docs-only evidence heads wait for
 the reset when the weekly window is below an agreed floor, instead of consuming it. The floor is an
 owner choice, since the owner's instruction of 2026-12-10 is no usage ceiling and a stop only on
 real limit errors.
 
-## AD. Data: Opus rulings are not recorded per finding, so the packet-size replay has no labels **[controller]**
+## AD. Data: no per-finding Opus ruling joined to a Sol call was located, so the replay's labelled set is empty **[controller]**
 
 The lazyUsage run of 2026-12-16 implemented the next step of the Sol-packet-efficiency card's NOT YET
 decision (PR #422). In the lab routing log from 2026-12-02 to 2026-12-16 04:16 UTC it counted 46
