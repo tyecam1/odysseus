@@ -5,8 +5,8 @@ owner/PR-path items; runs c989e02b, 03609101, 5d540fd6 — Opus verdicts `narrow
 the 2026-11-29 lane repair) plus controller observations across the same runs. Consolidated
 into one decision surface at the owner's discretion; nothing here dispatches work — each item
 becomes a card/policy change only on owner approval via the normal PR path. Seven proposals:
-four advisor-proposed (A, B, F, G) and three controller findings (C, D, E), plus twenty-three
-findings (H-AD; O is owner-reported), added between 2026-12-09 and 2026-12-16. Items marked
+four advisor-proposed (A, B, F, G) and three controller findings (C, D, E), plus twenty-four
+findings (H-AE; O is owner-reported), added between 2026-12-09 and 2026-12-16. Items marked
 **[advisor, corroborated]** were proposed independently by two different runs.
 
 ## A. Policy: recon-admission pause while approvals are owed **[advisor, corroborated]**
@@ -309,9 +309,9 @@ would be 12:14 UTC, an inference described in the sketch). Times below are UTC. 
 four failed GLM launches against it: executions 249f3b5d, ce43edd8 and dac3ade2 in run 628db4c7
 (parked at 21:41, 22:11 and 22:52) and one more at 23:13 in its successor run 3fc311b9
 (identified here by run and time only). Run 3fc311b9's counters record one paid call for its
-launch; run 628db4c7's counters could not be rechecked when this was written, and no provider
-billing record was checked, so neither budget use nor what the provider charged is claimed for
-the other three. The dac3ade2 launch, on a reconnaissance card, took 179 s. After the 22:11 failure the recorded
+launch; run 628db4c7's counters could not be rechecked when this was written, so budget use is
+not claimed for its three launches. No provider billing record was checked for any of the four
+launches, so what the provider charged is not claimed. The dac3ade2 launch, on a reconnaissance card, took 179 s. After the 22:11 failure the recorded
 provider health was `rate_limited`, "provider rate limited", with a retry 15 minutes after that
 outcome (22:26:09); the next launch was admitted under that snapshot. Run 628db4c7's ledger
 labels its launches `quota_parked` and its pause reason reads "provider-stated reset pending",
@@ -357,7 +357,7 @@ carrying the old date, which made the next Sol check fail and cost one more roun
 recorded a misread provider error as an Opus outage; Sol approved it with the provider and the
 parked status marked unchecked. The error code in the captured message exposed it, and it was corrected
 at the Opus step. (3) Finding V gave a cause for a missing pass count that was wrong; a
-three-line test showed the real one.
+three-line test showed the real one (a duplicate `-q` making `-qq`; see V).
 Intended effect: verdict, head and date errors like (1) are caught by a cheap check at packet
 build, and (2) and (3) by the evidence and reproduction rules below, instead of by repeated
 review rounds, so review budget goes to real defects. Review rounds and the lab's own advisories draw on one
@@ -472,6 +472,25 @@ existing review-receipt format (the receipts under `automation/review/agent-task
 pre-date the window) with subject, head, finding id, severity and ruling, and have the controller's
 Sol batch write the call's identifier and head beside each verdict, so a ruling can be joined to a
 call.
+
+## AE. Policy: empty-frontier rechecks spend the no-delivery budget, so a wait for the owner ends the run **[controller]**
+
+Run 73a75f9d (2026-12-16) ended `budget_exhausted` with terminal reason `max_no_delivery_turns` (8)
+at 3 paid calls and no failures, about an hour after it started. Its three executions each ended
+without a delivery (one `awaiting_approval`, two `unverified` evidence records); from 04:33 UTC its
+turns found no eligible card and parked with the recheck interval of 300 s (`RECHECK_SECONDS`). In
+`src/lazy_usage_runtime.py` on `dev`, a turn with no eligible frontier charges one no-delivery turn
+before parking; the only exception is the case where every admissible card waits on a
+provider-stated reset, which parks without a charge. The run's counter read 5 at 04:45 and 8 when
+it ended at 05:01. So an empty frontier whose cause is a wait on the owner's approval, on a
+verification step or on a review window is charged like unproductive work, and a run in that
+state cannot outlast about eight rechecks. Effect: each such wait needs a fresh activation, which
+needs the controller; no paid call is wasted, but the run's persistence is spent on waiting.
+Sketch: treat an empty frontier whose recorded cause is an external wait (owed owner approvals,
+owed verification, a provider window) as the provider-window case already is, parking without a
+charge and with a backed-off recheck, and keep the charge for an empty frontier with no recorded
+cause. Whether persistence should survive such waits is the question the bounded-persistent-
+continuation card's NOT YET decision is about, so the change belongs to that card's chain.
 
 ## Context numbers at writing time
 

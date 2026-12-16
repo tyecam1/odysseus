@@ -211,8 +211,8 @@ def _glm_account_limit_reset(text, now: Optional[datetime] = None) -> Optional[s
     `_GLM_RESET_PASSED` when the message is the provider's limit message but its stamp is not in the future.
 
     Only a launcher result that reports `is_error` with an integer `api_error_status` of 429 reaches this, and
-    only a result that starts with the `[1310]` error code and wording counts: any other 429 text keeps the short
-    rate-limit retry. Nothing here proves who wrote the text. The stamp is read in the provider's zone (an inference, see above) and rounded up to the next
+    only a result that starts, after a prefix of at most 80 characters containing no `[`, with the `[1310]`
+    error code and wording counts: any other 429 text keeps the short rate-limit retry. Nothing here proves who wrote the text. The stamp is read in the provider's zone (an inference, see above) and rounded up to the next
     whole minute (the shared parser drops seconds, and a probe a few seconds early would meet the same message
     and re-park). A stamp that is not in the future (judged before rounding) cannot be believed, because the
     provider has just reported the limit: that is returned as `_GLM_RESET_PASSED`, which the caller turns into an
