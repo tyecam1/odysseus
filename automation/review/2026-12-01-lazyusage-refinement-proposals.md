@@ -321,8 +321,7 @@ rejected (429) ... [1310][Weekly/Monthly Limit Exhausted. Your limit will reset 
 provider-outcome classifier gives `rate_limited` a 15-minute retry; the stated-reset parser
 sits only in the usage-limit branch and reads "try again at", which is Codex's wording.
 Intended effect: no launch against the exhausted pool before the interpreted reset, instead of
-one about every 15 minutes after each failure (the launches were 30, 41 and 21 minutes apart,
-each at the first admission after the 15-minute retry), so failed probes stop costing paid-call
+one about every 15 minutes after each failure (the launches were 30, 41 and 21 minutes apart), so failed probes stop costing paid-call
 budget and up to a launch timeout. Whether that holds, and how the pool recovers, is for
 verification after the reset.
 Sketch: PR #420 treats a 429 carrying the provider's own `[1310]` limit-exhausted message as
