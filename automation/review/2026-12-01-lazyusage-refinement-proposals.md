@@ -305,14 +305,15 @@ that is growing toward its ceiling is visible before it times out.
 
 On 2026-12-15 the GLM account's weekly-or-monthly limit was exhausted (the message states a
 reset of 2026-12-20 20:14:26 in a zone the provider does not state; read here as UTC+8, which
-would be 12:14 UTC, an inference described in the sketch). The lab made four failed GLM
-launches against it: executions 249f3b5d, ce43edd8 and dac3ade2 in run 628db4c7 (parked at
-21:41, 22:11 and 22:52) and one more at 23:13 in its successor run 3fc311b9 (identified here by
-run and time only). Each counted against the run's paid-call budget; no provider billing
-record was checked, so what the provider charged is not claimed. The dac3ade2 launch, on a reconnaissance card, took 179 s. After the 22:11 failure the recorded
+would be 12:14 UTC, an inference described in the sketch). Times below are UTC. The lab made
+four failed GLM launches against it: executions 249f3b5d, ce43edd8 and dac3ade2 in run 628db4c7
+(parked at 21:41, 22:11 and 22:52) and one more at 23:13 in its successor run 3fc311b9
+(identified here by run and time only). Each counted against its run's paid-call budget; no
+provider billing record was checked, so what the provider charged is not claimed. The dac3ade2
+launch, on a reconnaissance card, took 179 s. After the 22:11 failure the recorded
 provider health was `rate_limited`, "provider rate limited", with a retry 15 minutes after that
-outcome (22:26:09); the next launch was admitted under that snapshot. The run's ledger labels
-these launches `quota_parked` and its pause reason reads "provider-stated reset pending",
+outcome (22:26:09); the next launch was admitted under that snapshot. Run 628db4c7's ledger
+labels its launches `quota_parked` and its pause reason reads "provider-stated reset pending",
 although no reset was parsed. Captured from the launcher in the mode the lab uses
 (`--output-format json`) while exhausted: `is_error: true`, `api_error_status: 429`,
 `duration_ms: 182043` (presumably the CLI's own 429 retries) and a result of `API Error: Request
@@ -321,15 +322,17 @@ rejected (429) ... [1310][Weekly/Monthly Limit Exhausted. Your limit will reset 
 provider-outcome classifier gives `rate_limited` a 15-minute retry; the stated-reset parser
 sits only in the usage-limit branch and reads "try again at", which is Codex's wording.
 Intended effect: no launch against the exhausted pool before the interpreted reset, instead of
-one about every 15 minutes after each failure (the launches were 30, 41 and 21 minutes apart), so failed probes stop costing paid-call
-budget and up to a launch timeout. Whether that holds, and how the pool recovers, is for
-verification after the reset.
-Sketch: PR #420 treats a 429 carrying the provider's own `[1310]` limit-exhausted message as
+becoming eligible again 15 minutes after each failure (the parked launches were 30, 41 and 21
+minutes apart), so failed probes cost at most one per hour (none before the reset if the zone
+inference holds) in paid-call budget and up to a launch timeout. Whether that holds, and how the
+pool recovers, is for verification after the reset.
+Sketch: PR #420 treats a 429 whose result starts with the `[1310]` limit-exhausted message as
 `quota_exhausted` with its stated reset, through the existing quota branch and its seven-day
 cap, and records that in the outcome the health is classified from. It reads the stamp in the
 inferred zone and rounds it up to the minute; a stamp already past (while the provider still
 reports the limit) becomes a one-hour wait; every other 429 keeps its short retry. The zone
-comes from the request id in the same message, which embeds the server clock: two captures were
+comes from the request id in the same message, which appears to embed the server clock (its
+leading digits read as a date and time): two captures were
 within a second of exactly eight hours ahead of UTC. That is an inference for the stamp, not a
 statement by the provider. Check still owed: a launch after 2026-12-20 12:15 UTC (or the
 provider's usage page) should succeed; a wrong zone either reopens late or costs one probe an
@@ -338,8 +341,8 @@ hour until the real reset.
 ## Y. Policy: check evidence statements against primary files before review, not after **[controller]**
 
 Three errors on 2026-12-15 each reached review as a statement nobody had checked against its
-primary record; the first also survived four rounds because the packet repeated it: (1) a card recorded Sol's verdicts on one PR (#362) the wrong way round
-and with the wrong date (CHANGES_REQUIRED and APPROVE swapped between two heads; 10 December
+primary record; the first also survived four rounds in which the packet repeated it unchecked:
+(1) two cards recorded Sol's verdicts on one PR (#362) the wrong way round and with the wrong date (CHANGES_REQUIRED and APPROVE swapped between two heads; 10 December
 for 7 December). It was introduced by the fix to a Sol P1 on that very row in the first round,
 passed four Sol rounds (one per head), and was found by Opus from the verdict files and commit
 times. Correcting the date then left two reference ids (one per card, each in two fields) still
@@ -348,9 +351,10 @@ recorded a misread provider error as an Opus outage; Sol approved it with the pr
 parked status marked unchecked. The provider's own error code exposed it, and it was corrected
 at the Opus step. (3) Finding V gave a cause for a missing pass count that nobody had
 reproduced; it was wrong, and a three-line test showed the real one.
-Effect: errors are caught by a cheap deterministic check instead of by repeated review rounds,
-so review budget goes to real defects. Review rounds and the lab's own advisories draw on one
-Codex window, which ran out twice that day (resets 22:17 and 2026-12-16 03:21).
+Intended effect: verdict, head and date errors like (1) are caught by a cheap check at packet
+build, and (2) and (3) by the evidence and reproduction rules below, instead of by repeated
+review rounds, so review budget goes to real defects. Review rounds and the lab's own advisories draw on one
+Codex window, which ran out twice that day (UTC resets 22:17 and 2026-12-16 03:21).
 Sketch: at packet-build time, verify each "verdict V at commit C on date D" statement against
 the named verdict file (first line and file date) and the commit's own time, where the verdict
 record is bound to that head; when a fact is corrected, search the whole diff for every derived
