@@ -56,7 +56,7 @@ Sketch: the idle/frontier branch's `_charge(run, no_delivery_turns=1)` call (vis
 src/lazy_usage_runtime.py:1849 region) — skip the charge when the pause reason is
 frontier/provider parking; test with a synthetic parked tick sequence.
 
-Update 2026-12-16: the same charge ended run 73a75f9d on `max_no_delivery_turns` (8) at 3 paid
+Update 2026-12-16: the same charge probably ended run 73a75f9d on `max_no_delivery_turns` (8) at 3 paid
 calls, about an hour after it started. Its three executions each ended without a delivery the
 runtime counts (one `awaiting_approval`, two `unverified`; their evidence was merged as #422 and #423
 in the following minutes), which charged 3. From 04:33 UTC its turns found no eligible card and
@@ -67,7 +67,7 @@ card was skipped for `provider_usage_window` (it parks at 900 s). A provider who
 allowed, for example a stated account-limit reset (finding X), is still charged, as is the frontier
 half described above. The counter is shared with failed turns and no-delivery executions and
 resets only on a clean delivery, so the empty turns a run can take are 8 minus the counter when the
-wait begins (five here). Each empty turn made no paid call in this run and charges one tool call.
+wait begins (five here, by that inference). Each empty turn made no paid call in this run and charges one tool call.
 Sketch addition: key the charge-free park on the skip codes for owner approval, owed verification
 and provider health (a card left `awaiting_approval` within one activation is recorded as
 `attempted_this_activation`, which would need to be included), and bound the uncharged wait by
