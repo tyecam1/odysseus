@@ -3,7 +3,7 @@ title: Durable lazy usage lab persistence acceptance
 status: draft
 owner: odysseus
 task: 2026-11-09-lazyusage-bounded-persistent-continuation
-updated_at: 2026-11-30
+updated_at: 2026-12-16
 ---
 
 # Durable lazy usage lab persistence acceptance
@@ -458,3 +458,96 @@ its lease held. For an authorized activation rollback, use `am lazy stop RUN_ID`
 and verify the terminal state and lease reconciliation. A code rollback would
 use the normal release path and retain the durable ledger and review debt. This
 recheck changed this evidence file only. The controller owns trace recording.
+
+## Restart evidence recheck, 2026-12-16
+
+The journal and ledger show **no recorded restart across a merged write** in
+two of the three activations named by the December 9 NOT YET decision
+(`ea747c19` and `f9653aa8`), within the observed journal window. For the third
+(`b2551245`) the join names only the process that served the 13:57:09 resume
+and gives no timestamp or process for the write's finalisation, so for that
+activation the finding is limited to the observed resume and a restart before
+finalisation is not excluded. The recheck ran
+under `estate-queue-priority-execution@v2` with the canonical preflight, on an
+in-memory copy of the read-only lab database. The bundled client had no
+configured backend and loopback HTTP was unreachable from the worker.
+Preflight confirmed the lab worker and controller retention
+(`nondelegation_reason: final_acceptance`). The running execution
+`10a98dfd-653b-4df7-adf1-cccbbf89f109` held the active worktree lease
+`432eba5e-3561-4e43-ba6f-a2187cfa8d89` at `563db7db`. Fresh Codex dispatch
+was unavailable while the launch outcome was pending. The lab checkout
+reflog and journal place deployment of `563db7db` and service startup at
+04:06:05 and 04:06:07 UTC on December 16.
+
+### Journal and delivery ledger join
+
+All times are UTC in 2026. In `journalctl -u odysseus-aoteru-lab.service`,
+match each successful `POST /api/lazy-usage/start` and its server PID to the
+`lazy_usage_runs` start and finish interval. Join the checkpoint ledger's
+in-window delivery rows to `estate_executions` by execution ID, then match
+the finalized SHA and the merge commit's `Aoteru-Execution` trailer. The
+checkout reflog identifies the lab service revision at each process start.
+The linked decision receipts record deterministic verification and
+cross-family Opus review for the four merges.
+
+| Activation and interval | Service process around the activation | Codex write execution and delivery |
+| --- | --- | --- |
+| `ea747c19-d410-4590-8f6e-fa0511393153` · Nov 28 21:06:07 to Nov 29 02:20:15 | PID `3356156` started Nov 28 20:45:36 on `b87720ae`. It shut down Dec 1 13:58:15, after the activation ended. | `4aa564f6-bcc3-498f-938e-ec479dbf70b0` finalized `b0769e72`, merged as `ad4b7f82`. `ca56dcd6-c016-4ebb-842c-e35e1a8aaa01` finalized `73f837ed`, merged as `96fbc089`. [#366](https://github.com/tyecam1/odysseus/pull/366#issuecomment-7500333909), [#367](https://github.com/tyecam1/odysseus/pull/367#issuecomment-7500191415) |
+| `f9653aa8-76e9-4d85-ad71-24a464918e58` · Nov 30 13:17:32 to 13:41:22 | PID `3356156`, also between the Nov 28 start and Dec 1 shutdown. | `010f1554-061b-43b3-a22c-49ebe5aeff6e` finalized `84402945`, merged as `adab78e2`. [#364](https://github.com/tyecam1/odysseus/pull/364#issuecomment-7483278130) |
+| `b2551245-6ca5-4ec2-8fed-6c75f48bfb96` · Dec 7 12:33:16 to 14:03:08 | PID `3914611` shut down at 12:31:44 and PID `4184716` started on `93f8d150` at 12:31:47, before activation. The 13:57:09 resume was served by PID `4184716`. | `910be686-55d2-4cc3-ae09-450c45453476` finalized `d98a6d2c`, merged as `f7c4d56c`. The separate sweep execution `825092ca-da52-4806-bd06-67233fa7576a` finalized `6e628b5b`, whose PRs closed unmerged. [#371](https://github.com/tyecam1/odysseus/pull/371#issuecomment-7483907647), [sweep disposition](../../automation/review/agent-tasks/done/2026-12-01-open-pr-reconciliation-sweep.agent-task.md) |
+
+The Dec 1 replacement process started at 13:58:17 during activation
+`5d540fd6-f8d1-4323-8e29-374ad617e31c`. Its recorded advisory attempt
+`c06bd936` had already failed at 13:50:01. The later failed advisory
+`b975f11d` was submitted at 14:06:03. That activation had no merged write
+delivery and the records do not establish continuity of a single execution
+across the restart. The three named runs retain terminal paid-call totals
+of 5, 4 and 8 in table order. These totals supply no paired dispatch or
+paid-call counts around a restart. Explicit client disconnect evidence for
+a restart-surviving merged write is still owed.
+
+### Governance and wall-clock authority
+
+- The protected branch change remained a `protected_handoff` with no
+  execution ID. The first two runs inherited the Nov 19 20:51:46 event.
+  `b2551245` recorded it again on Dec 7 at 13:24:47, along with a second
+  protected handoff at 13:24:53 that also had no execution ID.
+- `b2551245` recorded `quota_parked` at 13:33:53 for Codex write
+  `5656d761-7e58-4084-8ee9-3ea2f72fde21`, with a provider retry time of
+  17:37 UTC. A GLM advisory completed in the same activation at 14:03:08
+  and reached `awaiting_approval`. This demonstrates write-quota parking
+  with independent advisory progress. The required Sol reviewer-quota
+  event is still owed.
+- The `b2551245` checkpoint retained five `repo_lease_held` skips and a
+  `worktree_not_clean` recovery debt on the parked write at 13:33:53.
+  A stale-HEAD or lease-collision admission rejection, unqualified GLM write
+  refusal and correction of stale approval metadata still need live events.
+- The ledger records `budget_exhausted` with `max_paid_calls` as the terminal
+  reason for all three runs, with `fresh_activation` as the next action; the
+  terminal counts are not tied here to each run's stored limit. The earlier repeat-failure
+  exhaustion remains recorded on `0e999131`. The three named runs supply
+  no terminal `stopped` evidence for the operator-stop gate.
+- **The stored 604,800-second cap is the value merged under the owner's
+  instruction to remove time limits.** The owning card records
+  the original four-hour default. The November 26 owner instruction to remove
+  deadlines and time limits is quoted in the description of merged PR #317,
+  which implemented it by replacing the four-hour default with a finite
+  seven-day backstop. The instruction does not name the seven-day value. This
+  record treats the merge as changing the stored default, and the 14,400-second
+  budget row and the November 30 "explicit matching limits" remark above as
+  superseded for wall-clock time only; whether the value needs separate owner
+  confirmation is left to the Opus decision. Provider admission, paid-call
+  limits and the remaining guardrails still apply. [PR #317](https://github.com/tyecam1/odysseus/pull/317)
+
+### Controlled restart request
+
+The operator should restart `odysseus-aoteru-lab.service` **once**
+during the next explicitly activated low-risk Odysseus write. Record the
+client disconnect, service revision, journal stop and start, and snapshots
+immediately before the restart and after recovery. Both snapshots must bind
+the same run ID and in-flight execution ID and show unchanged dispatch and
+paid-call counts. Compare ledger, mutation and tool-call records for
+duplicates, then attach the required exact-head verification, independent
+review and delivery evidence. The owning task remains `ready` under
+NOT YET. This evidence update awaits the controller's Sol verification
+and Opus decision.
