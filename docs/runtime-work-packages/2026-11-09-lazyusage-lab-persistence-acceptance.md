@@ -461,12 +461,13 @@ recheck changed this evidence file only. The controller owns trace recording.
 
 ## Restart evidence recheck, 2026-12-16
 
-The journal and ledger show **no qualifying restart across a merged write**
-in the three activations named by the December 9 NOT YET decision, within the
-observed journal window. For `b2551245` the join names the process that served
-the 13:57:09 resume but gives no timestamp or process for the write's
-finalisation, so continuity through finalisation is inferred from the absence
-of a recorded restart, not shown. Rechecked
+The journal and ledger show **no recorded restart across a merged write** in
+two of the three activations named by the December 9 NOT YET decision
+(`ea747c19` and `f9653aa8`), within the observed journal window. For the third
+(`b2551245`) the join names only the process that served the 13:57:09 resume
+and gives no timestamp or process for the write's finalisation, so for that
+activation the finding is limited to the observed resume and a restart before
+finalisation is not excluded. Rechecked
 under `estate-queue-priority-execution@v2` with the canonical preflight on an
 in-memory copy of the read-only lab database. The bundled client had no
 configured backend and loopback HTTP was unreachable from the worker.
@@ -521,15 +522,16 @@ a restart-surviving merged write is still owed.
   `worktree_not_clean` recovery debt on the parked write at 13:33:53.
   A stale-HEAD or lease-collision admission rejection, unqualified GLM write
   refusal and correction of stale approval metadata still need live events.
-- All three runs ended as `budget_exhausted` on `max_paid_calls`, with
-  `fresh_activation` as the next action. The earlier repeat-failure
+- The ledger records `budget_exhausted` with `max_paid_calls` as the terminal
+  reason for all three runs, with `fresh_activation` as the next action; the
+  terminal counts are not tied here to each run's stored limit. The earlier repeat-failure
   exhaustion remains recorded on `0e999131`. The three named runs supply
   no terminal `stopped` evidence for the operator-stop gate.
 - **The stored 604,800-second cap is authorised.** The owning card records
-  the original four-hour default. The November 26 owner instruction
-  recorded in merged PR #317 (its description quotes the instruction to remove
-  deadlines and time limits); PR #317, implementing it,
-  replaced the four-hour default with a finite seven-day backstop. That
+  the original four-hour default. The November 26 owner instruction to remove
+  deadlines and time limits is quoted in the description of merged PR #317,
+  which implemented it by replacing the four-hour default with a finite
+  seven-day backstop. That
   supersedes the 14,400-second budget row and the November 30 "explicit
   matching limits" remark above, for wall-clock time only. Provider admission, paid-call limits and the
   remaining guardrails still apply. [PR #317](https://github.com/tyecam1/odysseus/pull/317)
