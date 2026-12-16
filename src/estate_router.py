@@ -118,6 +118,8 @@ def _provider_outcome(result: dict, now=None, *, host_tz=None) -> dict:
     if (glm_code == "quota_exhausted" or
             glm_code is None and re.search(r"usage limit|quota (?:exhausted|exceeded)|insufficient_quota", text)):
         reason = "provider usage limit; retry_after_assumed"
+        if glm_code == "quota_exhausted" and _GLM_RESET_PASSED in text:
+            retry = now + _GLM_STALE_RESET_WAIT        # the provider's stamp is stale; this wait is ours, not stated
         reset = text.partition("try again at")[2]
         clock = re.search(r"(?<!\d)(\d{1,2}:\d{2})\s*(am|pm)?\b", reset)
         if clock:
@@ -197,21 +199,26 @@ _GLM_ACCOUNT_LIMIT = re.compile(
 # clock, and two captures on 2026-12-15 were within a second of exactly eight hours ahead of UTC.
 _GLM_SERVER_ZONE = timezone(timedelta(hours=8))
 # A reset that is already past while the provider still reports the limit means the inference is wrong (or the
-# clocks differ); wait this long instead of re-probing at the 15-minute rate-limit cadence.
+# clocks differ). The helper then returns this marker instead of a stamp, and the outcome classifier waits an
+# hour (`_GLM_STALE_RESET_WAIT`, marked as an assumed retry, not as a provider-stated reset) instead of
+# re-probing at the 15-minute rate-limit cadence.
+_GLM_RESET_PASSED = "reset already passed"
 _GLM_STALE_RESET_WAIT = timedelta(hours=1)
 
 
 def _glm_account_limit_reset(text, now: Optional[datetime] = None) -> Optional[str]:
-    """When z.ai's account-level (weekly or monthly) limit resets, as a host wall-clock stamp, else None.
+    """When z.ai's account-level (weekly or monthly) limit resets, as a host wall-clock stamp, else None;
+    `_GLM_RESET_PASSED` when the message is the provider's limit message but its stamp is not in the future.
 
     Only a real API rejection reaches this (the caller requires `is_error` with HTTP status 429), and only a
     result that starts with the provider's error code and wording counts: any other 429 text keeps the short
     rate-limit retry. The stamp is read in the provider's zone (an inference, see above) and rounded up to the next
     whole minute (the shared parser drops seconds, and a probe a few seconds early would meet the same message
     and re-park). A stamp that is not in the future (judged before rounding) cannot be believed, because the
-    provider has just reported the limit: it becomes a wait of `_GLM_STALE_RESET_WAIT`, so a wrong zone costs one
-    probe per hour until the real reset, not one per 15 minutes. The result feeds the same "try again at" parser
-    as Codex's usage limit, which caps the wait at seven days."""
+    provider has just reported the limit: that is returned as `_GLM_RESET_PASSED`, which the caller turns into an
+    assumed wait of `_GLM_STALE_RESET_WAIT`, so a wrong zone costs one probe per hour until the real reset, not
+    one per 15 minutes. A future stamp feeds the same "try again at" parser as Codex's usage limit, which caps
+    the wait at seven days."""
     match = _GLM_ACCOUNT_LIMIT.search(text[:1000]) if isinstance(text, str) else None
     if not match:
         return None
@@ -220,9 +227,8 @@ def _glm_account_limit_reset(text, now: Optional[datetime] = None) -> Optional[s
     except ValueError:
         return None
     reset = reset.replace(tzinfo=_GLM_SERVER_ZONE).astimezone(timezone.utc)
-    moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    if reset <= moment:
-        reset = moment + _GLM_STALE_RESET_WAIT
+    if reset <= (now or datetime.now(timezone.utc)).astimezone(timezone.utc):
+        return _GLM_RESET_PASSED
     if reset.second or reset.microsecond:
         reset = reset.replace(second=0, microsecond=0) + timedelta(minutes=1)
     # The shared parser reads the stamp with the host offset in force NOW, so write it with that same offset
@@ -1817,10 +1823,13 @@ def execute_glm(objective: str, *, timeout: float = 180.0, cwd: Optional[str] = 
             error = "GLM launcher returned an error result" if proc.returncode == 0 else f"GLM launcher exited {proc.returncode}"
             reset = _glm_account_limit_reset(response.get("result")) if type(status) is int and status == 429 else None
             if reset:
-                # An account-level limit states its own reset (live 2026-12-15: weekly limit, reset five days out);
-                # a 15-minute rate-limit retry would re-probe a dead pool, and each probe waited out the CLI's
-                # retries (about 180 s) and counted against the lazyUsage paid-call budget.
-                code, error = "quota_exhausted", f"GLM account limit exhausted; try again at {reset}"
+                # An account-level limit states its own reset (live 2026-12-15: a weekly or monthly limit, reset
+                # about four and a half days out); a 15-minute rate-limit retry would re-probe a dead pool, and
+                # each probe waited out the CLI's retries (about 180 s) and counted against the lazyUsage
+                # paid-call budget. A stamp that has already passed is not believed: an assumed one-hour wait.
+                code = "quota_exhausted"
+                error = ("GLM account limit exhausted; its " + _GLM_RESET_PASSED if reset == _GLM_RESET_PASSED
+                         else f"GLM account limit exhausted; try again at {reset}")
             # The recorded provider health is classified from `outcome`, not from the returned dict, so the
             # stated reset has to be in it or the classifier would fall back to the 15-minute retry.
             outcome.update(ok=False, state="failed", error_code=code, **({"error": error} if reset else {}))

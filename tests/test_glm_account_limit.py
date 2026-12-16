@@ -6,8 +6,8 @@ import pytest
 from src import estate_router
 from tests.test_glm_readonly_provider import _launcher, glm_health_db  # noqa: F401
 
-# Verbatim from the GLM launcher on 2026-12-15 while the weekly limit was exhausted. The stamp is in the
-# provider's own zone (UTC+8): the request id in the same message embeds the server clock.
+# Verbatim from the GLM launcher on 2026-12-15 while the weekly or monthly limit was exhausted. The stamp's zone is
+# not stated; it is read as UTC+8, inferred from the request id in the same message (the server clock).
 ACCOUNT_LIMIT = ("API Error: Request rejected (429) · [1310][Weekly/Monthly Limit Exhausted. "
                  "Your limit will reset at 2026-12-20 20:14:26][202612160700133d3b456738104ad2]")
 NOW = datetime(2026, 12, 15, 22, 11, 9, tzinfo=timezone.utc)
@@ -56,9 +56,11 @@ def test_a_reset_already_past_waits_an_hour_not_fifteen_minutes(tmp_path, monkey
     result = estate_router.execute_glm("Review the patch", timeout=5)
 
     assert result["ok"] is False and result["error_code"] == "quota_exhausted"
+    assert "try again at" not in result["error"]
     health = estate_router.provider_allows_dispatch("glm")
     assert health["state"] == "quota_exhausted" and health["allowed"] is False
-    assert health["retry_after_assumed"] is False
+    # Our own wait, not a reset the provider stated, so it must not be reported as stated.
+    assert health["retry_after_assumed"] is True
     retry = datetime.fromisoformat(health["retry_after"])
     assert before + timedelta(minutes=59) <= retry <= datetime.now(timezone.utc) + timedelta(hours=1, minutes=1)
 
@@ -73,9 +75,17 @@ def test_a_stamp_that_passed_seconds_ago_is_not_accepted_by_rounding():
     # 12:14:26 UTC has passed at 12:14:40, even though rounding it up would give a minute that has not.
     now = datetime(2026, 12, 20, 12, 14, 40, tzinfo=timezone.utc)
 
-    stamp = estate_router._glm_account_limit_reset(ACCOUNT_LIMIT, now=now)
+    assert estate_router._glm_account_limit_reset(ACCOUNT_LIMIT, now=now) == estate_router._GLM_RESET_PASSED
 
-    assert now + timedelta(minutes=59) <= _as_utc(stamp) <= now + timedelta(hours=1, minutes=1)
+
+def test_a_passed_reset_is_an_assumed_one_hour_wait_in_the_outcome():
+    result = {"provider": "glm", "ok": False, "error_code": "quota_exhausted",
+              "error": "GLM account limit exhausted; its " + estate_router._GLM_RESET_PASSED}
+
+    health = estate_router._provider_outcome(result, NOW, host_tz=timezone.utc)
+
+    assert health["state"] == "quota_exhausted" and health["retry_after_assumed"] is True
+    assert datetime.fromisoformat(health["retry_after"]) == NOW + timedelta(hours=1)
 
 
 def test_a_stamp_without_seconds_is_not_rounded():
