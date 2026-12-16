@@ -47,18 +47,35 @@ def test_account_limit_records_the_stated_reset_not_a_fifteen_minute_retry(tmp_p
     assert reset.replace(microsecond=0) <= retry <= reset + timedelta(minutes=1, seconds=1)
 
 
-def test_a_reset_already_past_keeps_the_short_retry(tmp_path, monkeypatch, glm_health_db):
+def test_a_reset_already_past_waits_an_hour_not_fifteen_minutes(tmp_path, monkeypatch, glm_health_db):
+    # The provider still reports the limit but names a reset that has passed (a wrong zone inference): probing
+    # every 15 minutes until the real reset is what this change exists to stop.
     _launcher(tmp_path, monkeypatch, _body(_message(datetime.now(timezone.utc) - timedelta(hours=1))))
+    before = datetime.now(timezone.utc)
 
     result = estate_router.execute_glm("Review the patch", timeout=5)
 
-    assert result["error_code"] == "rate_limited" and "try again at" not in result["error"]
+    assert result["ok"] is False and result["error_code"] == "quota_exhausted"
+    health = estate_router.provider_allows_dispatch("glm")
+    assert health["state"] == "quota_exhausted" and health["allowed"] is False
+    assert health["retry_after_assumed"] is False
+    retry = datetime.fromisoformat(health["retry_after"])
+    assert before + timedelta(minutes=59) <= retry <= datetime.now(timezone.utc) + timedelta(hours=1, minutes=1)
 
 
 def test_stamp_is_read_in_the_provider_zone_and_rounded_up_to_the_minute():
     stamp = estate_router._glm_account_limit_reset(ACCOUNT_LIMIT, now=NOW)
 
     assert _as_utc(stamp) == datetime(2026, 12, 20, 12, 15, tzinfo=timezone.utc)
+
+
+def test_a_stamp_that_passed_seconds_ago_is_not_accepted_by_rounding():
+    # 12:14:26 UTC has passed at 12:14:40, even though rounding it up would give a minute that has not.
+    now = datetime(2026, 12, 20, 12, 14, 40, tzinfo=timezone.utc)
+
+    stamp = estate_router._glm_account_limit_reset(ACCOUNT_LIMIT, now=now)
+
+    assert now + timedelta(minutes=59) <= _as_utc(stamp) <= now + timedelta(hours=1, minutes=1)
 
 
 def test_a_stamp_without_seconds_is_not_rounded():
@@ -105,6 +122,8 @@ def test_other_rejections_keep_their_classification(tmp_path, monkeypatch, glm_h
 @pytest.mark.parametrize("text", [
     None, 5, "", "[1310][Limit Exhausted reset at 2026-12-20 20:14:26", "[1311][Limit Exhausted. reset at 2026-12-20 20:14:26]",
     "[1310][Limit Exhausted. reset at 2026-13-45 20:14:26]",
+    "echoed text [note] " + ACCOUNT_LIMIT.split("· ")[1],
+    "x" * 100 + ACCOUNT_LIMIT.split("· ")[1],
 ])
 def test_helper_ignores_anything_but_the_providers_own_wording(text):
     assert estate_router._glm_account_limit_reset(text, now=NOW) is None
