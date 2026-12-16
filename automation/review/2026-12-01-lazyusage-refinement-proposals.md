@@ -323,7 +323,7 @@ rejected (429) ... [1310][Weekly/Monthly Limit Exhausted. Your limit will reset 
 provider-outcome classifier gives `rate_limited` a 15-minute retry; the stated-reset parser
 sits only in the usage-limit branch and reads "try again at", which is Codex's wording.
 Intended effect: no launch against the exhausted pool before the interpreted reset, instead of
-the 15-minute retry recorded after the 22:11 failure (the parked launches were 30, 41 and 21
+the 15-minute retry recorded after the 22:11 failure (the four failed launches were 30, 41 and 21
 minutes apart), so failed probes stop costing paid-call budget and up to a launch timeout.
 Whether that holds, and how the pool recovers, is for verification after the reset: a successful
 launch after the inferred reset shows recovery, the provider's usage page shows the quota status,
@@ -339,8 +339,11 @@ comes from the request id in the same message, which appears to embed the server
 leading digits read as a date and time): two captures were
 within a second of exactly eight hours ahead of UTC. That is an inference for the stamp, not a
 statement by the provider. If the real reset is later than the inferred one, probes after the
-inferred time are an hour apart until it; if earlier, the pool reopens late. Check still owed:
-a launch after 2026-12-20 12:15 UTC, or the provider's usage page.
+inferred time each get an assumed one-hour wait before the next retry is eligible (actual launch
+timing also depends on scheduling and admission); if earlier, the pool reopens late. Checks still
+owed: a successful launch after 2026-12-20 12:15 UTC would show recovery, the provider's usage page
+would show the quota status, and the admission records would show whether anything was admitted
+before the reset.
 
 ## Y. Policy: check evidence statements against primary files before review, not after **[controller]**
 
@@ -352,7 +355,7 @@ passed four Sol rounds (one per head), and was found by Opus from the verdict fi
 times. Correcting the date then left two reference ids (one per card, each in two fields) still
 carrying the old date, which made the next Sol check fail and cost one more round. (2) Finding U
 recorded a misread provider error as an Opus outage; Sol approved it with the provider and the
-parked status marked unchecked. The provider's own error code exposed it, and it was corrected
+parked status marked unchecked. The error code in the captured message exposed it, and it was corrected
 at the Opus step. (3) Finding V gave a cause for a missing pass count that was wrong; a
 three-line test showed the real one.
 Intended effect: verdict, head and date errors like (1) are caught by a cheap check at packet
