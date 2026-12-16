@@ -501,11 +501,11 @@ after it started (finding D's charge, at the 300 s recheck). Its checkpoint's `s
 this is how to read skip reasons) listed 40 cards (the map keeps at most 40, so these counts are lower bounds): `awaiting_owner_approval` 11, `awaiting_owner_acceptance` 8,
 `execution_host_not_a_worker` 6, `awaiting_verification` 4, `requires_zotero_unavailable` 3,
 `execution_host_unresolved` 3, `protected_handoff` 2, `write_scope_missing` 2, `requires_mcp_unavailable` 1.
-Twelve of the 40 (8 acceptance, 4 verification) wait on steps that AGENTS.md's decision-authority chain (deterministic checks, then Sol, then Opus) decides rather than the owner, and the runtime has no step that dispatches them. Its owed-review list held 38 items,
+Twelve of the 40 (8 acceptance, 4 verification) wait on steps that AGENTS.md's decision-authority chain (deterministic checks, then Sol, then Opus) decides rather than the owner, and the run dispatched none of them. Its owed-review list held 38 items,
 25 of them of the same kind (11 verification, 10 owner_acceptance, 4 independent_review) and 13 waiting on owner approval.
 Finding N covers partial deliveries judged NOT YET; it does not cover a step that runs a verification or an acceptance
 decision for an owed item.
-Finding F (rank verification first) and A's last sentence assume a verification that can be dispatched; this finding is that none exists for an owed debt.
+Finding F (rank verification first) and A's last sentence assume a verification that can be dispatched; this finding is that this run dispatched no verification for its owed debts, and the claims pass found no step that would (see below).
 Effect: in this run no paid call was made while Codex was open and 12 skipped cards waited on these steps; whether those
 cards were otherwise eligible was not checked.
 Sketch: add a step that runs the owed chain step on the recorded head (deterministic checks, then a Sol call tagged with
