@@ -462,7 +462,11 @@ recheck changed this evidence file only. The controller owns trace recording.
 ## Restart evidence recheck, 2026-12-16
 
 The journal and ledger show **no qualifying restart across a merged write**
-in the three activations named by the December 9 NOT YET decision. Rechecked
+in the three activations named by the December 9 NOT YET decision, within the
+observed journal window. For `b2551245` the join names the process that served
+the 13:57:09 resume but gives no timestamp or process for the write's
+finalisation, so continuity through finalisation is inferred from the absence
+of a recorded restart, not shown. Rechecked
 under `estate-queue-priority-execution@v2` with the canonical preflight on an
 in-memory copy of the read-only lab database. The bundled client had no
 configured backend and loopback HTTP was unreachable from the worker.
@@ -523,7 +527,8 @@ a restart-surviving merged write is still owed.
   no terminal `stopped` evidence for the operator-stop gate.
 - **The stored 604,800-second cap is authorised.** The owning card records
   the original four-hour default. The November 26 owner instruction
-  recorded in merged PR #317 removed time limits; PR #317, implementing it,
+  recorded in merged PR #317 (its description quotes the instruction to remove
+  deadlines and time limits); PR #317, implementing it,
   replaced the four-hour default with a finite seven-day backstop. That
   supersedes the 14,400-second budget row and the November 30 "explicit
   matching limits" remark above, for wall-clock time only. Provider admission, paid-call limits and the
