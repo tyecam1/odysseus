@@ -382,14 +382,15 @@ were last changed on 2026-10-25. The obsidian-PhD repository, which is private a
 owner, has its most recent run on 2026-12-15 22:53, which makes an account-wide minutes limit
 unlikely; misumi defines no workflows. The pull requests checked on 2026-12-16 (#418 to #424)
 report no check runs, check suites or statuses, and `dev` has no branch protection and no rulesets.
-AGENTS.md's chain step "deterministic checks pass on the exact head or evidence (required checks,
+AGENTS.md's chain step "Deterministic checks pass on the exact head or evidence (required checks,
 tests, lint)" was therefore met on its required-checks part only vacuously; tests still ran on the
 lab (the full suite ran at #420's exact head). The cause is not determined from the data read: a
 repository or account setting, or a stuck queue, are possible. Effect: the secret scan (gitleaks
 with its default rules, so credentials only) has not run on any pull request in this period, so
 credential checking rests on the reviewers' own scans. The workflows read from `dev` on 2026-12-16
-include no check for personal details or hostnames, so the AGENTS.md rule against them rests on
-reviewers whether or not Actions runs. The PR-description check
+include no check for personal details or hostnames, so the AGENTS.md rule against personal details from
+private sources, and the controller's own no-hostnames checklist item, rest on reviewers whether or
+not Actions runs. The PR-description check
 script requires Summary, Linked Issue, Type of Change and "How to Test" sections and an "I searched"
 box; the descriptions of #420 to #424 lack the last four, so they would be expected to fail it if it
 ran, which is read from the script and the descriptions, not observed. Sketch: the owner looks at the repository's Actions settings
@@ -438,7 +439,8 @@ explicit body at merge so the default list of co-authors is not used.
 (resets 08:26) and its secondary weekly window with 4% remaining, resetting 2026-12-19 12:09, so
 the weekly window opened about 2026-12-12 12:09 if it is seven days. In that window this
 controller's Sol verdict files include 25 on 2026-12-15 and 2026-12-16 (14 of them on 2026-12-16
-for #420 to #423) and about 13 earlier ones on obsidian-PhD #726, #413, #415 and #416; two lab
+for #420 to #423) and 14 earlier ones from 2026-12-12 12:09 onwards on obsidian-PhD #726 and odysseus #413, #415 and
+#416; two lab
 Codex executions of 2026-12-16 are traceable (fbd16033 and 10a98dfd, about 8 and 5 minutes), and
 the lab's own Codex advisories and executions use the same Codex account (the premise of finding Y's
 scoped Codex-window statement). How the 96% was divided is not measured: a re-read
