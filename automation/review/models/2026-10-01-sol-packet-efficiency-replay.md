@@ -1,5 +1,8 @@
 # Sol packet efficiency paired replay
 
+Written by lazyUsage execution fbd16033 (Codex, `gpt-6.2-sol`), so the Sol verification
+still owed is of text a Sol execution wrote, and the Opus ruling follows it.
+
 **2026-12-16 · Inconclusive.** The labelled set is empty in the evidence checked.
 Protocol ratification and the paired replay are pending. The owning task
 remains at the 2026-12-09 `NOT_YET` decision, `opus-acceptance-20261209-spe`.
@@ -57,6 +60,10 @@ covers observed launches in the estate routing log.
 | Candidates with a traceable Opus ruling per finding | 0 |
 | Eligible labelled findings | 0 |
 
+The launch-kind rows partition the 46 only if the window holds no other kind of launch.
+The evidence checked does not separate any other kind, and this record does not say
+where the pending Codex launch seen in the lab log is counted.
+
 | Candidate | Sol review | Label disposition |
 | --- | --- | --- |
 | `odysseus:pr:414`, `3d9d1c75fd4df22b842375d010f61217939592b7` | 2026-12-13 12:48:28 UTC, routing row `6fbd4514` | Two findings recorded in the PR description. No per-finding Opus ruling located on this head. |
@@ -75,7 +82,9 @@ Candidate manifest SHA-256
 Serialize ordered tuples `(launch_id, started_at, concrete_model, subject,
 head_sha, status, task_class)` using compact ASCII JSON, sorted by
 `(started_at, launch_id)`. The manifest identifies the three candidate calls
-for reproduction on the lab. The labelled set for this snapshot is `[]`.
+for reproduction on the lab. The exact serialiser (separators, array or object form,
+trailing newline) was not recorded, so the hash cannot be reproduced from this
+description alone. The labelled set for this snapshot is `[]`.
 
 ## Proposed protocol for ratification
 
