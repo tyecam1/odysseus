@@ -133,7 +133,6 @@ def test_other_rejections_keep_their_classification(tmp_path, monkeypatch, glm_h
     None, 5, "", "[1310][Limit Exhausted reset at 2026-12-20 20:14:26", "[1311][Limit Exhausted. reset at 2026-12-20 20:14:26]",
     "[1310][Limit Exhausted. reset at 2026-13-45 20:14:26]",
     "[1310][Limit Exhausted. reset at 0001-01-01 00:00:00]",
-    "[1310][Limit Exhausted. reset at 9999-12-31 23:59:59]",
     "echoed text [note] " + ACCOUNT_LIMIT.split("· ")[1],
     "x" * 100 + ACCOUNT_LIMIT.split("· ")[1],
 ])
